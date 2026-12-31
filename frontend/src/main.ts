@@ -36,6 +36,16 @@ interface SecuritySummary {
   closures: number;
   alerts: { actor: string; attempts: number; lastAttempt: string }[];
 }
+interface EventReport {
+  status: {
+    total: number;
+    processed: number;
+    retried: number;
+    duplicates: number;
+  };
+  counters: { action: string; hits: number }[];
+  source: "REDIS" | "POSTGRES" | "FALLBACK";
+}
 interface Report {
   batch: string;
   matches: number;
@@ -60,6 +70,12 @@ class Console implements OnInit, OnDestroy {
   profile = signal<Profile | null>(null);
   entries = signal<Entry[]>([]);
   devices = signal<Device[]>([]);
+  pipeline = signal<EventReport | null>(null);
+  sources = {
+    REDIS: "Redis",
+    POSTGRES: "PostgreSQL",
+    FALLBACK: "PostgreSQL · Redis sin conexión",
+  };
   summary = signal<SecuritySummary | null>(null);
   confirming = signal<string | null>(null);
   events = signal<Audit[]>([]);
@@ -117,6 +133,7 @@ class Console implements OnInit, OnDestroy {
     this.events.set([]);
     this.devices.set([]);
     this.summary.set(null);
+    this.pipeline.set(null);
     this.confirming.set(null);
     this.message.set("");
   }
@@ -194,6 +211,10 @@ class Console implements OnInit, OnDestroy {
         this.confirming.set(null);
       return;
     }
+    if (this.tab() === "events") {
+      this.pipeline.set(await this.api<EventReport>("/security/events"));
+      return;
+    }
     if (this.tab() === "security") {
       this.summary.set(await this.api<SecuritySummary>("/security/summary"));
       return;
@@ -226,6 +247,7 @@ class Console implements OnInit, OnDestroy {
     if (this.busy()) return;
     this.confirming.set(null);
     this.summary.set(null);
+    this.pipeline.set(null);
     this.devices.set([]);
     this.tab.set(name);
     this.filter.set("ALL");

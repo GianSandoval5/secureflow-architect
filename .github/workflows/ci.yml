@@ -63,11 +63,11 @@ jobs:
         run: |
           pip install playwright==1.56.0 pyotp==2.9.0
           python -m playwright install --with-deps --only-shell chromium
-      - name: Check readiness and exercise real identity flow
+      - name: Verify Keycloak, Kafka redelivery, Redis fallback and recovery
         run: |
           curl -fsS --retry 45 --retry-all-errors --retry-delay 2 http://localhost:8080/actuator/health
           curl -fsS --retry 45 --retry-all-errors --retry-delay 2 http://localhost:8180/realms/secureflow >/dev/null
-          SF_DISPOSABLE=1 python scripts/browser.py
+          SF_DISPOSABLE=1 SF_FAULTS=1 python scripts/browser.py
       - uses: actions/upload-artifact@v4
         with:
           name: chromium-evidence

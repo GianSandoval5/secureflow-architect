@@ -21,3 +21,17 @@ CREATE TABLE IF NOT EXISTS audit_event (
     request_id BIGINT REFERENCES access_request(id)
 );
 CREATE INDEX IF NOT EXISTS by_site_time ON audit_event(site,occurred_at);
+
+-- Audit rows are also durable outbox entries, including records from earlier releases.
+ALTER TABLE audit_event ADD COLUMN IF NOT EXISTS attempts INTEGER DEFAULT 0 NOT NULL;
+ALTER TABLE audit_event ADD COLUMN IF NOT EXISTS next_attempt_at TIMESTAMP WITH TIME ZONE;
+ALTER TABLE audit_event ADD COLUMN IF NOT EXISTS published_at TIMESTAMP WITH TIME ZONE;
+ALTER TABLE audit_event ADD COLUMN IF NOT EXISTS projected_at TIMESTAMP WITH TIME ZONE;
+ALTER TABLE audit_event ADD COLUMN IF NOT EXISTS duplicates INTEGER DEFAULT 0 NOT NULL;
+CREATE INDEX IF NOT EXISTS audit_dispatch ON audit_event(projected_at, next_attempt_at, id);
+CREATE TABLE IF NOT EXISTS audit_totals (
+    site VARCHAR(16) NOT NULL,
+    action VARCHAR(32) NOT NULL,
+    hits BIGINT NOT NULL CHECK (hits > 0),
+    PRIMARY KEY(site, action)
+);

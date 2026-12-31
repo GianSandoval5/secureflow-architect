@@ -549,3 +549,91 @@ select {
     min-width: 100%;
   }
 }
+.stream-stats section:first-child i {
+  background: #627ce5;
+}
+.stream-stats section:last-child i {
+  background: #e99c27;
+}
+.delivery {
+  margin-bottom: 20px;
+}
+.delivery .bar {
+  padding-bottom: 12px;
+}
+.health {
+  padding: 0 25px 21px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px 32px;
+  color: var(--muted);
+  font-size: 14px;
+}
+.health b {
+  padding-left: 7px;
+  color: var(--ink);
+}
+.distribution {
+  padding-bottom: 16px;
+}
+.cache {
+  color: #3f5084;
+  background: #edf0ff;
+  font-size: 13px;
+  border-radius: 7px;
+  padding: 5px 10px;
+  font-weight: 600;
+}
+.cache[data-source="FALLBACK"] {
+  color: #895207;
+  background: #fff1cc;
+}
+.metric {
+  display: grid;
+  grid-template-columns: 170px minmax(0, 1fr) 62px;
+  align-items: center;
+  gap: 15px;
+  font-size: 14px;
+  padding: 8px 25px;
+}
+.metric b {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+progress {
+  height: 10px;
+  width: 100%;
+  accent-color: #168a79;
+  border: 0;
+  border-radius: 9px;
+  overflow: hidden;
+  background: #eaf0f3;
+}
+progress::-webkit-progress-bar {
+  background: #eaf0f3;
+}
+progress::-webkit-progress-value {
+  border-radius: 9px;
+  background: #168a79;
+}
+progress::-moz-progress-bar {
+  border-radius: 9px;
+  background: #168a79;
+}
+@media (max-width: 600px) {
+  .health {
+    padding: 0 16px 17px;
+    gap: 7px;
+  }
+  .metric {
+    grid-template-columns: minmax(0, 1fr) 45px;
+    gap: 5px;
+    padding: 9px 16px;
+  }
+  .metric progress {
+    grid-area: 2/1/3/3;
+  }
+  .stream-stats section {
+    font-size: 11px;
+  }
+}

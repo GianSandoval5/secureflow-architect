@@ -138,6 +138,10 @@ with sync_playwright() as pw:
     expect(carla.locator(".row")).to_have_count(10)
     expect(carla.locator(".row").nth(1)).to_contain_text("Cierre remoto")
     print("OK: site security alerts, metrics and audit", flush=True)
+    from resilience import verify_dashboard, docker_faults
+    verify_dashboard(carla, capture)
+    if os.getenv("SF_FAULTS") == "1":
+        docker_faults(carla, ana, capture)
     click(carla, "Cerrar sesión ↗")
     expect(carla.locator(".welcome button")).to_be_enabled()
     assert not errors, errors

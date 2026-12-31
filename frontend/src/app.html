@@ -8,6 +8,7 @@
       @if(me.role==='auditor'){
         <button [disabled]="busy()" [class.selected]="tab()==='audit'" (click)="show('audit')"><span aria-hidden="true">◎</span> Auditoría</button>
         <button [disabled]="busy()" [class.selected]="tab()==='security'" (click)="show('security')"><span aria-hidden="true">◈</span> Seguridad</button>
+        <button [disabled]="busy()" [class.selected]="tab()==='events'" (click)="show('events')"><span aria-hidden="true">⇄</span> Eventos</button>
       }
       <button [disabled]="busy()" [class.selected]="tab()==='sessions'" (click)="show('sessions')"><span aria-hidden="true">▣</span> Mis sesiones</button>
       <button [disabled]="busy()" [class.selected]="tab()==='policy'" (click)="show('policy')"><span aria-hidden="true">◇</span> Políticas</button>
@@ -22,7 +23,7 @@
       <span class="location">Sede {{me.site}}</span></header>
     <div class="content">
       <div class="title"><div><small>Control de acceso temporal</small>
-      <h1>{{tab()==='security'?'Panel de seguridad':tab()==='sessions'?'Mis sesiones':tab()==='audit'?'Auditoría de actividad':tab()==='policy'?'Políticas de acceso':me.role==='analyst'?'Mis solicitudes':'Solicitudes de acceso'}}</h1></div>
+      <h1>{{tab()==='events'?'Flujo de eventos':tab()==='security'?'Panel de seguridad':tab()==='sessions'?'Mis sesiones':tab()==='audit'?'Auditoría de actividad':tab()==='policy'?'Políticas de acceso':me.role==='analyst'?'Mis solicitudes':'Solicitudes de acceso'}}</h1></div>
       <button class="secondary" [disabled]="busy()" (click)="reload()">↻ Actualizar</button></div>
       @if(error()){<p role="alert">{{error()}}</p>}
       @if(message()){<p role="status">{{message()}}</p>}
@@ -49,6 +50,34 @@
           }
         </section>
         <footer>El cierre remoto termina la sesión seleccionada en Keycloak. Para salir de este navegador usa Cerrar sesión.</footer>
+      } @else if(tab()==='events'){
+        @if(pipeline();as flow){
+          <div class="scope">Histórico de auditoría · Sede {{me.site}}</div>
+          <div class="stats stream-stats">
+            <section><i></i>Registrados<strong>{{flow.status.total}}</strong></section>
+            <section><i></i>Procesados<strong>{{flow.status.processed}}</strong></section>
+            <section><i></i>Pendientes<strong>{{flow.status.total-flow.status.processed}}</strong></section>
+          </div>
+          <section class="delivery">
+            <div class="bar"><h2>Entrega por Kafka</h2>
+              @if(flow.status.total===flow.status.processed){<span class="tag" data-kind="APPROVED">Al día</span>}
+              @else {<span class="tag" data-kind="PENDING">En proceso</span>}
+            </div>
+            <div class="health"><div>Eventos con reintento <b data-test="retries">{{flow.status.retried}}</b></div>
+            <div>Duplicados descartados <b data-test="duplicates">{{flow.status.duplicates}}</b></div></div>
+          </section>
+          <section class="distribution">
+            <div class="bar"><h2>Eventos procesados por tipo</h2><span class="cache" [attr.data-source]="flow.source">{{sources[flow.source]}}</span></div>
+            @for(item of flow.counters;track item.action){
+              <div class="metric">
+                <span>{{labels[item.action] || item.action}}</span>
+                <progress [attr.aria-label]="labels[item.action] || item.action" [value]="item.hits" [max]="flow.status.processed || 1"></progress>
+                <b>{{item.hits}}</b>
+              </div>
+            } @empty {<p class="empty">Aún no se procesaron eventos de esta sede.</p>}
+          </section>
+          <footer>Los contadores se actualizan cada 20 segundos. Los duplicados no se suman al total.</footer>
+        }
       } @else if(tab()==='security'){
         @if(summary();as stats){
           <div class="scope">Últimas 24 horas · Sede {{me.site}}</div>

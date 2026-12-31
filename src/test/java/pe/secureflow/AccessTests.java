@@ -5,6 +5,15 @@ import java.time.Clock;
 import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
+import java.time.Duration;
+import java.util.concurrent.CompletableFuture;
+import org.apache.kafka.clients.consumer.ConsumerRecord;
+import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.data.redis.RedisConnectionFailureException;
+import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.data.redis.core.ValueOperations;
+import org.springframework.kafka.core.KafkaTemplate;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import java.util.concurrent.Executors;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.BeforeEach;
@@ -29,13 +38,21 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 @SpringBootTest(properties = {
     "spring.datasource.url=jdbc:h2:mem:access;MODE=PostgreSQL;DB_CLOSE_DELAY=-1",
-    "spring.datasource.username=sa","spring.datasource.password="
+    "spring.datasource.username=sa","spring.datasource.password=", "secureflow.events.enabled=false"
 })
 @AutoConfigureMockMvc
 class AccessTests {
     @Autowired MockMvc mvc;
     @Autowired JdbcTemplate db;
     @Autowired ObjectMapper json;
+    @Autowired AuditOutbox outbox;
+    @Autowired AuditProjection projection;
+    @MockitoBean StringRedisTemplate redis;
+    @SuppressWarnings("unchecked")
+    final ValueOperations<String,String> values = mock(ValueOperations.class);
+    @SuppressWarnings("unchecked")
+    final KafkaTemplate<String,String> kafka = mock(KafkaTemplate.class);
+    private static final String EVENTS = "/api/security/events";
     @MockitoBean Clock clock;
     @MockitoBean KeycloakSessions sessions;
     private static final String CURRENT = "test-session";
@@ -68,6 +85,8 @@ class AccessTests {
     final RequestPostProcessor diego = user("diego", "sf-analyst", "sf-lima");
 
     @BeforeEach void reset() {
+        db.update("DELETE FROM audit_totals");
+        when(redis.opsForValue()).thenReturn(values);
         db.update("DELETE FROM audit_event");
         db.update("DELETE FROM access_request");
         when(clock.instant()).thenReturn(NOW);
@@ -85,7 +104,7 @@ class AccessTests {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"/api/me", REQUEST, AUDIT, REPORT, SESSIONS, SUMMARY})
+    @ValueSource(strings = {"/api/me", REQUEST, AUDIT, REPORT, SESSIONS, SUMMARY, EVENTS})
     void anonymousRejected(String path) throws Exception {
         mvc.perform(get(path)).andExpect(status().isUnauthorized());
     }
@@ -238,5 +257,139 @@ class AccessTests {
             .andExpect(jsonPath("$.blocked").value(4));
         when(clock.instant()).thenReturn(NOW.plusSeconds(86400));
         mvc.perform(get(SUMMARY).with(carla)).andExpect(jsonPath("$.blocked").value(0));
+    }
+    private AuditStream stream() {
+        return new AuditStream(kafka, outbox, projection);
+    }
+
+    private long event() {
+        return db.queryForObject("SELECT max(id) FROM audit_event", Long.class);
+    }
+
+    private ConsumerRecord<String,String> record(String site, String value) {
+        return new ConsumerRecord<>(AuditStream.TOPIC, 0, 0L, site, value);
+    }
+
+    @Test void onlyAuditorCanSeeEventTotals() throws Exception {
+        for (var principal : List.of(ana,bruno)) {
+            mvc.perform(get(EVENTS).with(principal)).andExpect(status().isForbidden());
+        }
+        verifyNoInteractions(values);
+    }
+
+    @Test void acknowledgedDeliveryRetriesUntilProjected() throws Exception {
+        create();
+        var id = event();
+        when(kafka.send(AuditStream.TOPIC,"piura",Long.toString(id)))
+            .thenReturn(CompletableFuture.completedFuture(null));
+        stream().publish();
+        verify(kafka).send(AuditStream.TOPIC,"piura",Long.toString(id));
+        assertThat(outbox.ready()).isEmpty();
+        when(clock.instant()).thenReturn(NOW.plusSeconds(119));
+        assertThat(outbox.claim(id)).isFalse();
+        when(clock.instant()).thenReturn(NOW.plusSeconds(120));
+        assertThat(outbox.ready()).containsExactly(new AuditOutbox.Ticket(id,"piura"));
+        stream().consume(record("piura",Long.toString(id)));
+        assertThat(outbox.claim(id)).isFalse();
+        assertThat(outbox.ready()).isEmpty();
+    }
+
+    @Test void failedProducerLeavesOriginalEventForRetry() throws Exception {
+        create();
+        var id = event();
+        when(kafka.send(anyString(), anyString(), anyString()))
+            .thenReturn(CompletableFuture.failedFuture(new IllegalStateException("offline")));
+        stream().publish();
+        assertThat(outbox.claim(id)).isFalse();
+        when(clock.instant()).thenReturn(NOW.plusSeconds(10));
+        assertThat(outbox.claim(id)).isTrue();
+        mvc.perform(get(EVENTS).with(carla)).andExpect(jsonPath("$.status.retried").value(1))
+            .andExpect(jsonPath("$.status.processed").value(0));
+        mvc.perform(get(AUDIT).with(carla)).andExpect(jsonPath("$.length()").value(1));
+    }
+
+    @Test void invalidAndForeignTicketsCannotChangeProjection() throws Exception {
+        create();
+        var listener = stream();
+        for (String value : new String[]{"not-an-id",null,"0","-1","9223372036854775807"}) {
+            listener.consume(record("piura", value));
+        }
+        listener.consume(record("lima",Long.toString(event())));
+        listener.consume(record(null,Long.toString(event())));
+        mvc.perform(get(EVENTS).with(carla)).andExpect(jsonPath("$.status.total").value(1))
+            .andExpect(jsonPath("$.status.processed").value(0))
+            .andExpect(jsonPath("$.counters.length()").value(0));
+    }
+
+    @Test void redeliveryDoesNotDoubleCountEvenConcurrently() throws Exception {
+        create();
+        var listener = stream();
+        var message = record("piura",Long.toString(event()));
+        try (var pool = Executors.newFixedThreadPool(2)) {
+            var left = pool.submit(() -> listener.consume(message));
+            var right = pool.submit(() -> listener.consume(message));
+            left.get();
+            right.get();
+        }
+        mvc.perform(get(EVENTS).with(carla)).andExpect(jsonPath("$.status.processed").value(1))
+            .andExpect(jsonPath("$.status.duplicates").value(1))
+            .andExpect(jsonPath("$.counters[0].hits").value(1));
+    }
+
+    @Test void failedCounterWriteRollsBackProjectionMarker() throws Exception {
+        create();
+        long id = event();
+        db.execute("ALTER TABLE audit_totals ADD CONSTRAINT test_failure CHECK (hits > 5)");
+        try {
+            assertThatThrownBy(() -> projection.apply("piura", id)).isInstanceOf(DataIntegrityViolationException.class);
+        } finally {
+            db.execute("ALTER TABLE audit_totals DROP CONSTRAINT test_failure");
+        }
+        assertThat(outbox.ready()).hasSize(1);
+        projection.apply("piura", id);
+        mvc.perform(get(EVENTS).with(carla)).andExpect(jsonPath("$.status.processed").value(1));
+    }
+
+    @Test void cacheKeyChangesBySiteAndProjectionVersion() throws Exception {
+        mvc.perform(get(REPORT).with(ana)).andExpect(status().isForbidden());
+        projection.apply("piura",event());
+        var key = "secureflow:v1:totals:piura:1";
+        mvc.perform(get(EVENTS).with(carla)).andExpect(jsonPath("$.source").value("POSTGRES"));
+        verify(values).set(eq(key), anyString(), eq(Duration.ofSeconds(60)));
+        when(values.get(key)).thenReturn("[{\"action\":\"BLOCKED\",\"hits\":1}]");
+        mvc.perform(get(EVENTS).with(carla)).andExpect(jsonPath("$.source").value("REDIS"));
+        mvc.perform(get(EVENTS).with(user("audit","sf-auditor","sf-lima")))
+            .andExpect(jsonPath("$.status.total").value(0)).andExpect(jsonPath("$.counters.length()").value(0));
+        verify(values).get("secureflow:v1:totals:lima:0");
+        mvc.perform(get(REPORT).with(ana)).andExpect(status().isForbidden());
+        projection.apply("piura",event());
+        mvc.perform(get(EVENTS).with(carla)).andExpect(jsonPath("$.counters[0].hits").value(2));
+        verify(values).get("secureflow:v1:totals:piura:2");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings={"not-json","null","[null]","[{\"action\":\"BLOCKED\",\"hits\":2}]"})
+    void malformedCacheIsRebuilt(String data) throws Exception {
+        create();
+        projection.apply("piura",event());
+        when(values.get(anyString())).thenReturn(data);
+        mvc.perform(get(EVENTS).with(carla)).andExpect(jsonPath("$.source").value("POSTGRES"))
+            .andExpect(jsonPath("$.counters[0].action").value("REQUESTED"));
+    }
+
+    @Test void cacheReadFailureFallsBackToPostgres() throws Exception {
+        create();
+        projection.apply("piura",event());
+        when(values.get(anyString())).thenThrow(new RedisConnectionFailureException("offline"));
+        mvc.perform(get(EVENTS).with(carla)).andExpect(jsonPath("$.source").value("FALLBACK"))
+            .andExpect(jsonPath("$.counters[0].hits").value(1));
+        verify(values,never()).set(anyString(),anyString(),any(Duration.class));
+    }
+
+    @Test void cacheWriteFailureDoesNotBreakReport() throws Exception {
+        doThrow(new RedisConnectionFailureException("offline")).when(values)
+            .set(anyString(),anyString(),any(Duration.class));
+        mvc.perform(get(EVENTS).with(carla)).andExpect(status().isOk())
+            .andExpect(jsonPath("$.source").value("FALLBACK"));
     }
 }
