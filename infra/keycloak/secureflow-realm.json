@@ -100,7 +100,13 @@
           "value": "${SF_ANA_PASSWORD}"
         }
       ],
-      "requiredActions": []
+      "requiredActions": [],
+      "clientRoles": {
+        "account": [
+          "manage-account",
+          "view-profile"
+        ]
+      }
     },
     {
       "username": "bruno",
@@ -122,7 +128,13 @@
       ],
       "requiredActions": [
         "CONFIGURE_TOTP"
-      ]
+      ],
+      "clientRoles": {
+        "account": [
+          "manage-account",
+          "view-profile"
+        ]
+      }
     },
     {
       "username": "carla",
@@ -142,7 +154,13 @@
           "value": "${SF_CARLA_PASSWORD}"
         }
       ],
-      "requiredActions": []
+      "requiredActions": [],
+      "clientRoles": {
+        "account": [
+          "manage-account",
+          "view-profile"
+        ]
+      }
     },
     {
       "username": "diego",
@@ -162,7 +180,13 @@
           "value": "${SF_DIEGO_PASSWORD}"
         }
       ],
-      "requiredActions": []
+      "requiredActions": [],
+      "clientRoles": {
+        "account": [
+          "manage-account",
+          "view-profile"
+        ]
+      }
     }
   ],
   "scopeMappings": [
@@ -176,5 +200,16 @@
         "sf-lima"
       ]
     }
-  ]
+  ],
+  "clientScopeMappings": {
+    "account": [
+      {
+        "client": "secureflow-web",
+        "roles": [
+          "manage-account",
+          "view-profile"
+        ]
+      }
+    ]
+  }
 }

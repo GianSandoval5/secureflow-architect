@@ -23,6 +23,19 @@ interface Audit {
   action: string;
   requestId: number | null;
 }
+interface Device {
+  id: string;
+  browser: string | null;
+  current: boolean;
+  started: string;
+  lastAccess: string;
+}
+interface SecuritySummary {
+  blocked: number;
+  successful: number;
+  closures: number;
+  alerts: { actor: string; attempts: number; lastAttempt: string }[];
+}
 interface Report {
   batch: string;
   matches: number;
@@ -46,6 +59,9 @@ class Console implements OnInit, OnDestroy {
   private home = location.origin + "/";
   profile = signal<Profile | null>(null);
   entries = signal<Entry[]>([]);
+  devices = signal<Device[]>([]);
+  summary = signal<SecuritySummary | null>(null);
+  confirming = signal<string | null>(null);
   events = signal<Audit[]>([]);
   report = signal<Report | null>(null);
   busy = signal(true);
@@ -62,6 +78,7 @@ class Console implements OnInit, OnDestroy {
     EXPIRED: "Vencida",
     REQUESTED: "Solicitud creada",
     ACCESSED: "Lectura permitida",
+    REMOTE_LOGOUT: "Cierre remoto",
     BLOCKED: "Lectura bloqueada",
   };
   async ngOnInit() {
@@ -98,6 +115,9 @@ class Console implements OnInit, OnDestroy {
     this.report.set(null);
     this.entries.set([]);
     this.events.set([]);
+    this.devices.set([]);
+    this.summary.set(null);
+    this.confirming.set(null);
     this.message.set("");
   }
   async login() {
@@ -107,10 +127,14 @@ class Console implements OnInit, OnDestroy {
     this.reset();
     await this.auth.logout({ redirectUri: this.home });
   }
-  private async api<T>(path: string, data?: object): Promise<T> {
+  private async api<T>(
+    path: string,
+    data?: object,
+    method = data ? "POST" : "GET",
+  ): Promise<T> {
     await this.auth.updateToken(20);
     const response = await fetch("/api" + path, {
-      method: data ? "POST" : "GET",
+      method,
       cache: "no-store",
       headers: {
         Authorization: "Bearer " + this.auth.token,
@@ -123,7 +147,12 @@ class Console implements OnInit, OnDestroy {
   }
   private handle(e: unknown) {
     const status = e instanceof HttpFailure ? e.status : 0;
-    if (status === 401) this.reset();
+    if (status === 401) {
+      this.reset();
+      this.auth.clearToken();
+    }
+
+    this.confirming.set(null);
     this.report.set(null);
     this.error.set(
       (
@@ -132,6 +161,7 @@ class Console implements OnInit, OnDestroy {
           403: "Acceso denegado. Revisa tu perfil y la vigencia del permiso.",
           404: "La solicitud no está disponible en tu sede.",
           409: "La solicitud ya cambió o tienes otro permiso abierto.",
+          503: "No se pudo verificar la sesión en Keycloak. Revisa el servicio y la configuración de la fase 2.",
           400: "Verifica el motivo y la duración solicitados.",
         } as Record<number, string>
       )[status] ||
@@ -155,19 +185,54 @@ class Console implements OnInit, OnDestroy {
     }
   }
   private async refresh() {
+    if (this.tab() === "sessions") {
+      const sessions = await this.api<Device[]>("/security/sessions");
+      this.devices.set(
+        sessions.sort((a, b) => Number(b.current) - Number(a.current)),
+      );
+      if (!sessions.some((d) => d.id === this.confirming()))
+        this.confirming.set(null);
+      return;
+    }
+    if (this.tab() === "security") {
+      this.summary.set(await this.api<SecuritySummary>("/security/summary"));
+      return;
+    }
     const rows = await this.api<Entry[]>("/requests");
     if (!this.profile()) return;
     this.entries.set(rows);
     if (!this.count("APPROVED")) this.report.set(null);
-    if (this.profile()?.role === "auditor")
+    if (this.tab() === "audit")
       this.events.set(await this.api<Audit[]>("/audit"));
   }
+  reload() {
+    this.message.set("");
+    this.error.set("");
+    return this.run();
+  }
+  endSession(id: string) {
+    if (id !== this.confirming()) return;
+    this.confirming.set(null);
+    return this.run(async () => {
+      await this.api<void>(
+        "/security/sessions/" + encodeURIComponent(id),
+        undefined,
+        "DELETE",
+      );
+      this.message.set("Sesión remota cerrada. Tu sesión actual sigue activa.");
+    });
+  }
   show(name: string) {
+    if (this.busy()) return;
+    this.confirming.set(null);
+    this.summary.set(null);
+    this.devices.set([]);
     this.tab.set(name);
     this.filter.set("ALL");
     this.error.set("");
     this.message.set("");
     this.report.set(null);
+    void this.run();
   }
   count(state: string) {
     return this.entries().filter((r) => r.state === state).length;

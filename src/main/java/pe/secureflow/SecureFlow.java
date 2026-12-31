@@ -26,6 +26,7 @@ public class SecureFlow {
         return http.sessionManagement(s -> s.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
             .csrf(c -> c.ignoringRequestMatchers("/api/**"))
             .authorizeHttpRequests(a -> a
+                .dispatcherTypeMatchers(jakarta.servlet.DispatcherType.ERROR).permitAll()
                 .requestMatchers("/", "/index.html", "/app.js", "/style.css", "/actuator/health").permitAll()
                 .requestMatchers("/api/**").authenticated()
                 .anyRequest().denyAll())

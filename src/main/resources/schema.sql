@@ -20,3 +20,4 @@ CREATE TABLE IF NOT EXISTS audit_event (
     action VARCHAR(32) NOT NULL,
     request_id BIGINT REFERENCES access_request(id)
 );
+CREATE INDEX IF NOT EXISTS by_site_time ON audit_event(site,occurred_at);

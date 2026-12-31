@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.List;
+import java.util.UUID;
 import java.util.concurrent.Executors;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.BeforeEach;
@@ -20,7 +21,8 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.RequestPostProcessor;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.mockito.Mockito.when;
+import static org.mockito.Mockito.*;
+import static org.mockito.ArgumentMatchers.*;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
@@ -35,6 +37,15 @@ class AccessTests {
     @Autowired JdbcTemplate db;
     @Autowired ObjectMapper json;
     @MockitoBean Clock clock;
+    @MockitoBean KeycloakSessions sessions;
+    private static final String CURRENT = "test-session";
+    private static final String OTHER = "second-session";
+    private static final String SESSIONS = "/api/security/sessions";
+    private static final String SUMMARY = "/api/security/summary";
+    private static final KeycloakSessions.Entry SELF =
+        new KeycloakSessions.Entry(CURRENT, 100, 110, "Chrome", true);
+    private static final KeycloakSessions.Entry SECOND =
+        new KeycloakSessions.Entry(OTHER, 200, 210, "Safari", false);
 
     private static final Instant NOW = Instant.parse("2026-05-09T13:00:00Z");
     private static final String REQUEST = "/api/requests";
@@ -43,7 +54,7 @@ class AccessTests {
     private static final String FORM = "{\"purpose\":\"Revisión de cierre\",\"minutes\":15}";
 
     private static Jwt.Builder claims(Jwt.Builder jwt, String sub, String... roles) {
-        return jwt.subject(sub).claim("preferred_username", sub).claim("roles", List.of(roles))
+        return jwt.claim("sid", CURRENT).subject(sub).claim("preferred_username", sub).claim("roles", List.of(roles))
             .claim("azp", "secureflow-web").expiresAt(Instant.now().plusSeconds(180));
     }
 
@@ -60,6 +71,7 @@ class AccessTests {
         db.update("DELETE FROM audit_event");
         db.update("DELETE FROM access_request");
         when(clock.instant()).thenReturn(NOW);
+        when(sessions.active(any())).thenReturn(List.of(SELF));
     }
 
     private long create() throws Exception {
@@ -73,7 +85,7 @@ class AccessTests {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"/api/me", REQUEST, AUDIT, REPORT})
+    @ValueSource(strings = {"/api/me", REQUEST, AUDIT, REPORT, SESSIONS, SUMMARY})
     void anonymousRejected(String path) throws Exception {
         mvc.perform(get(path)).andExpect(status().isUnauthorized());
     }
@@ -174,5 +186,57 @@ class AccessTests {
             assertThat(List.of(calls.getFirst().get(), calls.getLast().get())).containsExactlyInAnyOrder(204,409);
             assertThat(db.queryForObject("SELECT count(*) FROM audit_event",Integer.class)).isEqualTo(2);
         }
+    }
+
+    @Test void ownSessionIsMarkedAndCannotBeClosedRemotely() throws Exception {
+        when(sessions.active(any())).thenReturn(List.of(SELF, SECOND));
+        mvc.perform(get(SESSIONS).with(ana)).andExpect(status().isOk())
+            .andExpect(jsonPath("$[0].current").value(true))
+            .andExpect(jsonPath("$[1].current").value(false))
+            .andExpect(jsonPath("$[0].browser").value("Chrome"));
+        mvc.perform(delete(SESSIONS + "/" + CURRENT).with(ana)).andExpect(status().isConflict());
+        mvc.perform(delete(SESSIONS + "/" + UUID.randomUUID()).with(ana)).andExpect(status().isNotFound());
+        verify(sessions, never()).terminate(any(), any());
+    }
+
+    @Test void remoteClosureRecordedWithoutSessionIdentifier() throws Exception {
+        when(sessions.active(any())).thenReturn(List.of(SELF, SECOND));
+        mvc.perform(delete(SESSIONS + "/" + OTHER).with(ana)).andExpect(status().isNoContent());
+        verify(sessions).terminate(any(), eq(OTHER));
+        mvc.perform(get(AUDIT).with(carla)).andExpect(jsonPath("$[0].action").value("REMOTE_LOGOUT"))
+            .andExpect(jsonPath("$[0].actor").value("ana"));
+        mvc.perform(get(SUMMARY).with(carla)).andExpect(jsonPath("$.closures").value(1));
+    }
+
+    @Test void staleSessionIsRejectedBeforeAction() throws Exception {
+        when(sessions.active(any())).thenReturn(List.of(SECOND));
+        mvc.perform(get(REPORT).with(ana)).andExpect(status().isUnauthorized());
+        mvc.perform(get(AUDIT).with(carla)).andExpect(status().isUnauthorized());
+        mvc.perform(get(SESSIONS).with(ana)).andExpect(status().isUnauthorized());
+        assertThat(db.queryForObject("SELECT count(*) FROM audit_event", Integer.class)).isZero();
+    }
+
+    @Test void onlyAuditorMaySeeDashboard() throws Exception {
+        for (var principal : List.of(ana,bruno)) {
+            mvc.perform(get(SUMMARY).with(principal)).andExpect(status().isForbidden());
+        }
+    }
+
+    @Test void rollingAlertsExpireAndAreScopedBySiteAndUser() throws Exception {
+        for (var principal : List.of(ana,ana,diego,diego,diego,user("sol","sf-analyst","sf-piura"))) {
+            mvc.perform(get(REPORT).with(principal)).andExpect(status().isForbidden());
+        }
+        mvc.perform(get(SUMMARY).with(carla)).andExpect(jsonPath("$.alerts.length()").value(0))
+            .andExpect(jsonPath("$.blocked").value(3));
+        mvc.perform(get(REPORT).with(ana)).andExpect(status().isForbidden());
+        when(clock.instant()).thenReturn(NOW.plusSeconds(299));
+        mvc.perform(get(SUMMARY).with(carla)).andExpect(jsonPath("$.alerts.length()").value(1))
+            .andExpect(jsonPath("$.alerts[0].actor").value("ana"))
+            .andExpect(jsonPath("$.alerts[0].attempts").value(3));
+        when(clock.instant()).thenReturn(NOW.plusSeconds(300));
+        mvc.perform(get(SUMMARY).with(carla)).andExpect(jsonPath("$.alerts.length()").value(0))
+            .andExpect(jsonPath("$.blocked").value(4));
+        when(clock.instant()).thenReturn(NOW.plusSeconds(86400));
+        mvc.perform(get(SUMMARY).with(carla)).andExpect(jsonPath("$.blocked").value(0));
     }
 }
