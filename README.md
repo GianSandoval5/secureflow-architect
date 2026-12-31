@@ -4,15 +4,37 @@
 
 **Acceso temporal a un informe de conciliaciones bancarias.** Un analista justifica la lectura, un supervisor de su sede decide y un auditor puede reconstruir lo ocurrido. El permiso dura 15, 30 o 60 minutos. Al revocarlo, la siguiente consulta queda bloqueada incluso con la sesión del analista abierta.
 
-[Arquitectura y reglas](docs/arquitectura.md) · [Pruebas y cobertura](docs/pruebas.md) · [Analista](docs/img/analista.png) · [Auditoría](docs/img/auditoria.png) · [Vista móvil](docs/img/movil.png)
+[Arquitectura y reglas](docs/arquitectura.md) · [Pruebas y cobertura](docs/pruebas.md) · [Sesiones](docs/img/sesiones.png) · [Auditoría](docs/img/auditoria.png) · [Vista móvil](docs/img/seguridad-movil.png)
 
-![Bandeja del supervisor en Piura con una solicitud pendiente y otra revocada](docs/img/supervisor.png)
+## Fase 2 · Sesiones y alertas
 
-**[Verificación en GitHub Actions](https://github.com/GianSandoval5/secureflow-architect/actions/runs/52936585072)** · 3 trabajos aprobados · 16 pruebas de API · 95,24 % de cobertura de líneas Java en local · Recorrido completo con Chromium y Keycloak
+Cada usuario puede revisar sus sesiones activas y cerrar otra desde **Mis sesiones**. El auditor tiene un panel por sede con las lecturas permitidas, los bloqueos y los cierres remotos de las últimas 24 horas. Una alerta señala tres o más lecturas bloqueadas de la misma cuenta en cinco minutos.
+
+![Panel de seguridad de Piura con tres bloqueos, una lectura permitida y un cierre remoto](docs/img/seguridad.png)
+
+**[Verificación en GitHub Actions](https://github.com/GianSandoval5/secureflow-architect/actions/runs/53003123698)** · 3 trabajos aprobados · 34 pruebas Java · 96,70 % de cobertura de líneas Java en local · Recorrido completo con Chromium y Keycloak
 
 ## Probar el caso en tu computadora
 
 Necesitas Git, Python 3 y Docker con Compose v2. Deja libres los puertos 8080 y 8180. La aplicación y las cuentas de ejemplo están pensadas para un laboratorio local con datos ficticios.
+
+### Si ya ejecutaste la fase 1
+
+El dominio anterior de Keycloak no tiene los permisos de cuenta de esta versión. La importación de inicio conserva los dominios existentes. Para probar la actualización sin borrar los datos anteriores, usa otro proyecto de Compose. Esto crea cuentas y una base de datos independientes.
+
+**Terminal nueva, en la raíz del repositorio que ya tienes**
+
+```sh
+git pull --ff-only
+docker compose down
+python3 scripts/setup.py
+docker compose -p secureflow-v2 up -d --build
+docker compose -p secureflow-v2 ps
+```
+
+Usa también `-p secureflow-v2` en los comandos posteriores de Compose. Bruno deberá vincular su código temporal en esta instancia nueva. Si prefieres conservar la misma instancia, consulta [los cambios del dominio](docs/arquitectura.md#actualizar-el-dominio-existente). Continúa con el [inicio de sesión](#iniciar-sesión).
+
+### Instalación nueva
 
 **Terminal nueva, desde tu carpeta de proyectos**
 
@@ -23,6 +45,8 @@ python3 scripts/setup.py
 docker compose up -d --build
 docker compose ps
 ```
+
+### Iniciar sesión
 
 Espera a que respondan [la API](http://localhost:8080/actuator/health) y [el dominio de Keycloak](http://localhost:8180/realms/secureflow). Abre **[SecureFlow en localhost](http://localhost:8080/)** y selecciona **Ingresar con Keycloak**. Utiliza `localhost` tal como aparece en el enlace para que coincida con la dirección de retorno registrada.
 
@@ -45,6 +69,15 @@ El script genera claves aleatorias y conserva el archivo `.env` si ya existe. Á
 
 Para cambiar de cuenta en un solo perfil usa **Cerrar sesión**. Las pestañas del mismo perfil comparten la sesión de Keycloak.
 
+### Probar el cierre remoto y una alerta
+
+1. Abre **ana** en dos perfiles independientes del navegador. En **Mis sesiones**, identifica el perfil marcado como actual. Cierra el otro y confirma la acción.
+2. En el segundo perfil, pulsa **Actualizar**. La aplicación pide iniciar sesión nuevamente. El primer perfil sigue funcionando.
+3. Con Ana sin permiso vigente, intenta abrir el informe hasta acumular tres bloqueos en cinco minutos.
+4. Con **carla**, abre **Seguridad** y entra en **Ver auditoría**. Verás las lecturas denegadas y el cierre remoto. El panel se actualiza cada 20 segundos mientras la pestaña permanece visible.
+
+![Gestión de dos sesiones de la misma cuenta](docs/img/sesiones.png)
+
 ## Componentes
 
 | Componente | Implementación |
@@ -66,11 +99,11 @@ docker compose up -d --no-build
 
 Los volúmenes conservan las cuentas, el segundo factor, los permisos y el historial. Usa `docker compose up -d --build` después de actualizar el código. Keycloak importa el dominio al crearlo. Cambiar las variables de entorno después del primer inicio no actualiza las contraseñas almacenadas.
 
-## Alcance de la primera versión
+## Alcance de la demo
 
 La demo permite probar autenticación, autorización temporal y auditoría. Keycloak se ejecuta en modo de desarrollo con almacenamiento local. El informe contiene datos sintéticos. No expongas esta instalación a Internet ni uses credenciales reales.
 
-El siguiente paso propuesto es administrar sesiones activas y registrar alertas de accesos anómalos. La integración con Kafka, Redis, Vault, observabilidad y el despliegue en Azure quedan para fases posteriores.
+La alerta es una regla temporal sobre lecturas del informe. No analiza contraseñas fallidas, ubicaciones ni fraude. La fase 3 prevista incorpora Kafka y Redis. Vault, observabilidad y despliegue en Azure quedan para fases posteriores.
 
 **Gian Sandoval** · Software Architect
 

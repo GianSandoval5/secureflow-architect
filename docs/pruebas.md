@@ -2,18 +2,22 @@
 
 [Inicio](../README.md) · [Arquitectura](arquitectura.md) · [Flujo de integración](../.github/workflows/ci.yml)
 
-**31 de diciembre de 2026** · [Código e7be5b5](https://github.com/GianSandoval5/secureflow-architect/tree/e7be5b5889d3253e1f8fe7f55fdd0cf2269ecc71) · [GitHub Actions](https://github.com/GianSandoval5/secureflow-architect/actions/runs/52936585072)
+**31 de diciembre de 2026** · [Código 3d67698](https://github.com/GianSandoval5/secureflow-architect/tree/3d67698e0bd0c902f4e58fc32fdcdba4a9daf80a) · [GitHub Actions](https://github.com/GianSandoval5/secureflow-architect/actions/runs/53003123698)
 
-## Qué se comprobó
+## Verificación de la fase 2
 
 | Prueba | Resultado | Evidencia |
 | --- | --- | --- |
-| API con Java 21 | 16 casos aprobados, cero fallos y cero omitidos | [JUnit y MockMvc](https://github.com/GianSandoval5/secureflow-architect/actions/runs/52936585072/job/163892138323) |
-| JaCoCo local | 100 de 105 líneas cubiertas (95,24 %) y 33 de 41 ramas (80,49 %). El mínimo de líneas en CI es 85 % | [Informe de CI](https://github.com/GianSandoval5/secureflow-architect/actions/runs/52936585072/artifacts/18317678893) |
-| Web con Node 24 | Compilación Angular aprobada y cero vulnerabilidades notificadas por npm audit en esta ejecución | [Registro de compilación](https://github.com/GianSandoval5/secureflow-architect/actions/runs/52936585072/job/163892138037) |
-| Navegador | Cuatro usuarios ficticios, dos sedes, dos ingresos del supervisor y ocho eventos en Piura | [Guion de Playwright](../scripts/browser.py) |
+| API y cliente HTTP con Java 21 | 34 casos aprobados, cero fallos y cero omitidos | [JUnit y MockMvc](https://github.com/GianSandoval5/secureflow-architect/actions/runs/53003123698/job/164114047816) |
+| JaCoCo local | 176 de 182 líneas cubiertas (96,70 %) y 59 de 71 ramas (83,10 %). El mínimo de líneas en CI es 85 % | [Informe de CI](https://github.com/GianSandoval5/secureflow-architect/actions/runs/53003123698/artifacts/18345172139) |
+| Web con Node 24 | Compilación Angular aprobada y cero vulnerabilidades notificadas por npm audit en esta ejecución | [Registro de compilación](https://github.com/GianSandoval5/secureflow-architect/actions/runs/53003123698/job/164114047860) |
+| Navegador | Cuatro usuarios, dos sedes, cierre remoto, segundo factor y diez eventos finales en Piura | [Guion de Playwright](../scripts/browser.py) |
 
-Los tres trabajos finalizaron correctamente. La [integración en Docker Compose](https://github.com/GianSandoval5/secureflow-architect/actions/runs/52936585072/job/163892138222) repitió el recorrido en un entorno limpio de Ubuntu 24.04 y publicó [las capturas de Chromium](https://github.com/GianSandoval5/secureflow-architect/actions/runs/52936585072/artifacts/18318605267).
+Los tres trabajos finalizaron correctamente. La [integración en Docker Compose](https://github.com/GianSandoval5/secureflow-architect/actions/runs/53003123698/job/164114047424) repitió el recorrido en un entorno limpio de Ubuntu 24.04 y publicó [las capturas de Chromium](https://github.com/GianSandoval5/secureflow-architect/actions/runs/53003123698/artifacts/18346210880).
+
+En la [fase anterior](https://github.com/GianSandoval5/secureflow-architect/actions/runs/52936585072) se aprobaron 16 pruebas con una cobertura de líneas del 95,24 %. Al ampliar el proyecto se mantuvo el mínimo del 85 %.
+
+Los [11 casos del cliente de Keycloak](../src/test/java/pe/secureflow/KeycloakSessionsTests.java) usan un servidor HTTP local controlado para simular respuestas correctas, datos incompletos, rechazo de credenciales, recurso inexistente, fallos del proveedor y demora excesiva. La prueba de navegador utiliza Keycloak real.
 
 Las [pruebas de la API](../src/test/java/pe/secureflow/AccessTests.java) usan H2 en modo PostgreSQL, identidades simuladas de Spring Security y un reloj controlado. Entre otros casos, comprueban la lectura en el segundo 899, el bloqueo al segundo 900 y el conflicto entre aprobación y rechazo simultáneos. La cobertura indicada corresponde al código Java.
 
@@ -46,6 +50,25 @@ Tras el rechazo de la segunda solicitud, se comprobaron los ocho eventos de Piur
 
 </details>
 
+### 4. Cierre remoto
+
+El guion abrió una segunda sesión de Ana en un contexto independiente de Chromium. Primero canceló la acción y verificó que ambas sesiones seguían visibles. Después confirmó el cierre y comprobó que quedaba una sesión. El perfil cerrado recibió HTTP 401 al consultar la API y el formulario de Keycloak volvió a solicitar sus credenciales. La sesión original pudo seguir operando.
+
+![Dos sesiones de la misma cuenta con identificación de la actual](img/sesiones.png)
+
+### 5. Panel y alerta de Piura
+
+En la sesión conservada se intentó leer otra vez el informe sin permiso. El panel de Carla mostró una alerta para Ana, tres lecturas bloqueadas, una permitida y un cierre remoto. El guion confirmó los diez eventos finales desde el enlace a auditoría. Las pruebas con reloj controlado comprueban que la alerta está activa al segundo 299 y desaparece al segundo 300, y que el contador de 24 horas también expira.
+
+![Métricas de la sede y aviso por lecturas bloqueadas](img/seguridad.png)
+
+<details>
+<summary>Ver el panel en pantalla móvil</summary>
+
+<img src="img/seguridad-movil.png" width="390" alt="Panel de seguridad de Piura en vista móvil">
+
+</details>
+
 ## Cómo repetir las pruebas
 
 Para repetir todo en un entorno aislado, abre [SecureFlow CI](https://github.com/GianSandoval5/secureflow-architect/actions/workflows/ci.yml) y usa **Run workflow** sobre `main`. Las ejecuciones que cambian solo Markdown o capturas se omiten en los envíos a esa rama. GitHub conserva los reportes y capturas por tiempo limitado.
@@ -59,7 +82,7 @@ mvn clean verify
 
 El resumen de cobertura se encuentra en `target/site/jacoco/index.html`. Los XML de JUnit quedan en `target/surefire-reports`.
 
-**Prueba de navegador en una instancia desechable**. El guion registra un autenticador temporal para Bruno y crea datos persistentes. Nunca lo apuntes a la demo que utilizas habitualmente. Detén primero esa demo con `docker compose down` y verifica que los puertos 8080 y 8180 estén libres. En una terminal nueva, desde la raíz, ejecuta lo siguiente en macOS o Linux.
+**Prueba de navegador en una instancia desechable**. El guion registra un autenticador temporal para Bruno y crea datos persistentes. Nunca lo apuntes a la demo que utilizas habitualmente. Detén primero esa demo con `docker compose down` o con `docker compose -p secureflow-v2 down` si seguiste la actualización en paralelo y verifica que los puertos 8080 y 8180 estén libres. En una terminal nueva, desde la raíz, ejecuta lo siguiente en macOS o Linux.
 
 ```sh
 python3 scripts/setup.py
