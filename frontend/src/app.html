@@ -96,6 +96,19 @@
               </div>
             } @empty {<p class="empty">Sin alertas activas en esta sede.</p>}
           </section>
+          @if(credentials();as vault){
+            <section class="credentials" [class.degraded]="!vault.healthy">
+              <div class="bar">
+                <h2>Credencial de PostgreSQL</h2>
+                <b>{{vault.healthy?'Vault verificado':'Vault pendiente de verificación'}}</b>
+              </div>
+              <div class="row">
+                <div><small>Última verificación correcta</small><p>{{date(vault.lastCheck)}}</p></div>
+                <div><small>Rotaciones aplicadas desde el arranque</small><p data-test="rotations">{{vault.rotations}}</p></div>
+              </div>
+              @if(!vault.healthy){<p class="empty">Se conserva la última credencial validada. La API volverá a intentarlo automáticamente.</p>}
+            </section>
+          }
           <section class="policy explanation"><small>Regla de detección</small>
             <h2>Intentos repetidos de lectura</h2>
             <p>Se genera una alerta cuando una cuenta acumula tres o más lecturas bloqueadas en cinco minutos. El aviso desaparece al bajar del umbral. Los eventos se conservan en la auditoría.</p>

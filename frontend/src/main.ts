@@ -30,6 +30,11 @@ interface Device {
   started: string;
   lastAccess: string;
 }
+interface CredentialStatus {
+  healthy: boolean;
+  lastCheck: string;
+  rotations: number;
+}
 interface SecuritySummary {
   blocked: number;
   successful: number;
@@ -76,6 +81,7 @@ class Console implements OnInit, OnDestroy {
     POSTGRES: "PostgreSQL",
     FALLBACK: "PostgreSQL · Redis sin conexión",
   };
+  credentials = signal<CredentialStatus | null>(null);
   summary = signal<SecuritySummary | null>(null);
   confirming = signal<string | null>(null);
   events = signal<Audit[]>([]);
@@ -217,6 +223,7 @@ class Console implements OnInit, OnDestroy {
     }
     if (this.tab() === "security") {
       this.summary.set(await this.api<SecuritySummary>("/security/summary"));
+      this.credentials.set(await this.api<CredentialStatus>("/security/credentials"));
       return;
     }
     const rows = await this.api<Entry[]>("/requests");

@@ -131,6 +131,10 @@ with sync_playwright() as pw:
     expect(carla.locator(".incident")).to_have_count(1)
     expect(carla.locator(".incident")).to_contain_text("ana · 3 lecturas bloqueadas")
     expect(carla.locator(".security-stats strong")).to_have_text(["3", "1", "1"])
+    expect(carla.locator(".credentials")).to_contain_text("Vault verificado")
+    if os.getenv("SF_FAULTS") == "1":
+        from resilience import vault_faults
+        vault_faults(carla, capture)
     capture(carla, "seguridad")
     carla.set_viewport_size({"width": 390, "height": 844})
     capture(carla, "seguridad-movil")

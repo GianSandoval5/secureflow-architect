@@ -63,7 +63,11 @@ jobs:
         run: |
           pip install playwright==1.56.0 pyotp==2.9.0
           python -m playwright install --with-deps --only-shell chromium
-      - name: Verify Keycloak, Kafka redelivery, Redis fallback and recovery
+      - name: Verify Vault policy and limited database roles
+        run: |
+          docker compose exec -T -e SF_DISPOSABLE=1 vault sh /bootstrap/check.sh
+          docker compose exec -T postgres psql -U secureflow -X -v ON_ERROR_STOP=1 < infra/vault/check.sql
+      - name: Verify Keycloak, live rotation, Kafka redelivery and Redis recovery
         run: |
           curl -fsS --retry 45 --retry-all-errors --retry-delay 2 http://localhost:8080/actuator/health
           curl -fsS --retry 45 --retry-all-errors --retry-delay 2 http://localhost:8180/realms/secureflow >/dev/null

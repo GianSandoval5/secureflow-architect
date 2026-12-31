@@ -12,6 +12,40 @@ services:
       interval: 3s
       timeout: 3s
       retries: 30
+  schema:
+    image: postgres:16-alpine
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      PGPASSWORD: ${POSTGRES_PASSWORD:?Ejecuta python3 scripts/setup.py}
+    volumes:
+      - ./src/main/resources/schema.sql:/schema.sql:ro
+      - ./infra/vault/roles.sql:/roles.sql:ro
+      - ./.secrets/rotator:/run/secrets/rotator:ro
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        export ROTATOR_PASSWORD="$(cat /run/secrets/rotator)"
+        exec psql -h postgres -U secureflow -d secureflow -X -1 -v ON_ERROR_STOP=1 -f /schema.sql -f /roles.sql
+  vault:
+    image: hashicorp/vault:2.2.3
+    user: "0:0"
+    cap_add: [IPC_LOCK]
+    entrypoint: ["/bin/sh", "/bootstrap/start.sh"]
+    depends_on:
+      schema:
+        condition: service_completed_successfully
+    volumes:
+      - ./infra/vault:/bootstrap:ro
+      - ./.secrets:/run/secrets:ro
+      - identity-db:/identity
+    tmpfs: [/tmp]
+    healthcheck:
+      test: ["CMD-SHELL", "test -f /tmp/ready && VAULT_ADDR=http://127.0.0.1:8200 vault status >/dev/null"]
+      interval: 3s
+      timeout: 3s
+      retries: 30
   keycloak:
     image: quay.io/keycloak/keycloak:26.8.4
     command: ["start-dev", "--hostname=http://localhost:8180", "--import-realm"]
@@ -53,8 +87,10 @@ services:
     command: ["redis-server", "--save", "", "--appendonly", "no", "--maxmemory", "64mb", "--maxmemory-policy", "allkeys-lru"]
   app:
     build: .
+    volumes:
+      - identity-db:/identity:ro
     depends_on:
-      postgres:
+      vault:
         condition: service_healthy
       keycloak:
         condition: service_started
@@ -66,7 +102,7 @@ services:
       - "127.0.0.1:8080:8080"
     environment:
       DB_URL: jdbc:postgresql://postgres:5432/secureflow
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Ejecuta python3 scripts/setup.py}
+      VAULT_ADDR: http://vault:8200
       KAFKA_BOOTSTRAP: kafka:9092
       REDIS_HOST: redis
       KEYCLOAK_INTERNAL: http://keycloak:8080
@@ -74,4 +110,5 @@ services:
 volumes:
   broker:
   ledger:
+  identity-db:
   identity:

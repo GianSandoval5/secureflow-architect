@@ -37,6 +37,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
 @SpringBootTest(properties = {
+    "secureflow.vault.enabled=false", "spring.sql.init.mode=always",
     "spring.datasource.url=jdbc:h2:mem:access;MODE=PostgreSQL;DB_CLOSE_DELAY=-1",
     "spring.datasource.username=sa","spring.datasource.password=", "secureflow.events.enabled=false"
 })
@@ -53,6 +54,7 @@ class AccessTests {
     @SuppressWarnings("unchecked")
     final KafkaTemplate<String,String> kafka = mock(KafkaTemplate.class);
     private static final String EVENTS = "/api/security/events";
+    @MockitoBean VaultPool vault;
     @MockitoBean Clock clock;
     @MockitoBean KeycloakSessions sessions;
     private static final String CURRENT = "test-session";
@@ -91,6 +93,19 @@ class AccessTests {
         db.update("DELETE FROM access_request");
         when(clock.instant()).thenReturn(NOW);
         when(sessions.active(any())).thenReturn(List.of(SELF));
+    }
+
+    @Test void credentialStatusIsAuditorOnlyAndContainsNoSecrets() throws Exception {
+        String path = "/api/security/credentials";
+        mvc.perform(get(path)).andExpect(status().isUnauthorized());
+        mvc.perform(get(path).with(ana)).andExpect(status().isForbidden());
+        mvc.perform(get(path).with(bruno)).andExpect(status().isForbidden());
+        when(vault.status()).thenReturn(new VaultPool.Status(false, NOW, 2));
+        var response = mvc.perform(get(path).with(carla)).andExpect(status().isOk())
+            .andReturn().getResponse();
+        assertThat(json.readTree(response.getContentAsByteArray())).isEqualTo(json.readTree("""
+            {"healthy":false,"lastCheck":"2026-05-09T13:00:00Z","rotations":2}
+            """));
     }
 
     private long create() throws Exception {

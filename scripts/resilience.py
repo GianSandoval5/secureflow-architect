@@ -67,11 +67,43 @@ def exercise(page, analyst, capture, control, replay):
     print("OK: same event delivered again, aggregate still 11", flush=True)
 
 
-def docker_faults(page, analyst, capture):
+def isolated_compose():
     if (os.getenv("GITHUB_ACTIONS") != "true" or os.getenv("SF_DISPOSABLE") != "1"
             or os.getenv("COMPOSE_PROJECT_NAME") != "secureflow-ci"):
         raise RuntimeError("Fault injection requires the isolated SecureFlow CI project")
-    compose = ["docker", "compose", "-p", "secureflow-ci"]
+    return ["docker", "compose", "-p", "secureflow-ci"]
+
+
+def exercise_vault(page, capture, control):
+    rotations = page.locator('[data-test="rotations"]')
+    before = int(rotations.inner_text())
+    control("pause")
+    try:
+        refresh_until(page, lambda: page.locator(".credentials.degraded").count() == 1, 35)
+        assert int(rotations.inner_text()) == before
+        capture(page, "vault-pausa")
+    finally:
+        control("unpause")
+    control("rotate")
+    refresh_until(page, lambda: int(rotations.inner_text()) == before + 1, 45)
+    expect(page.locator(".credentials")).to_contain_text("Vault verificado")
+    expect(page.locator(".security-stats strong")).to_have_text(["3", "1", "1"])
+    print("OK: Vault paused, SQL available, rotation applied in the same API process", flush=True)
+
+
+def vault_faults(page, capture):
+    compose = isolated_compose()
+
+    def control(command):
+        args = (["exec", "-T", "vault", "sh", "/bootstrap/rotate.sh"]
+                if command == "rotate" else [command, "vault"])
+        subprocess.run([*compose, *args], check=True, timeout=30)
+
+    exercise_vault(page, capture, control)
+
+
+def docker_faults(page, analyst, capture):
+    compose = isolated_compose()
 
     def control(command):
         subprocess.run([*compose, command, "kafka", "redis"], check=True, timeout=30)

@@ -18,7 +18,10 @@ class SecurityController {
     private final JdbcClient db;
     private final Clock clock;
 
-    SecurityController(KeycloakSessions keycloak, JdbcClient db, Clock clock) {
+    private final VaultPool vault;
+
+    SecurityController(KeycloakSessions keycloak, JdbcClient db, Clock clock, VaultPool vault) {
+        this.vault = vault;
         this.keycloak = keycloak;
         this.db = db;
         this.clock = clock;
@@ -50,6 +53,12 @@ class SecurityController {
         keycloak.terminate(jwt, id);
         db.sql("INSERT INTO audit_event(occurred_at,actor,site,action) VALUES (?,?,?,'REMOTE_LOGOUT')")
             .params(Timestamp.from(clock.instant()), a.name(), a.site()).update();
+    }
+
+    @GetMapping("/credentials")
+    VaultPool.Status credentials(@AuthenticationPrincipal Jwt jwt) {
+        Actor.from(jwt).require("auditor");
+        return vault.status();
     }
 
     @GetMapping("/summary")
