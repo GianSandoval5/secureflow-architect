@@ -2,6 +2,40 @@
 
 [Inicio](../README.md) · [Arquitectura](arquitectura.md) · [Flujo de integración](../.github/workflows/ci.yml)
 
+## Verificación de la fase 5
+
+**31 de diciembre de 2026** · [Código b5ffe7b](https://github.com/GianSandoval5/secureflow-architect/tree/b5ffe7bc5fddc6c4511627612dce6e5102e048ef) · [GitHub Actions](https://github.com/GianSandoval5/secureflow-architect/actions/runs/53038084770)
+
+| Prueba | Resultado | Evidencia |
+| --- | --- | --- |
+| Java 21 | 65 casos aprobados, sin fallos ni omisiones | [JUnit y MockMvc](https://github.com/GianSandoval5/secureflow-architect/actions/runs/53038084770/job/164230532295) |
+| JaCoCo local | 400 de 425 líneas (94,12 %) y 128 de 157 ramas (81,53 %). El umbral de líneas sigue en 85 % | [Reportes de CI](https://github.com/GianSandoval5/secureflow-architect/actions/runs/53038084770/artifacts/18360006244) |
+| Angular y Node 24 | Compilación aprobada y cero vulnerabilidades notificadas por npm audit en esta ejecución | [Registro web](https://github.com/GianSandoval5/secureflow-architect/actions/runs/53038084770/job/164230532665) |
+| Prometheus | Cuatro reglas verificadas antes del umbral, al activarse y al recuperarse | [Casos de promtool](../infra/monitoring/rules.test.yml) |
+| Docker Compose y Chromium | Pausas reales, recuperación de dos alertas, reintento correlacionado y 10 paneles de Grafana | [Integración](https://github.com/GianSandoval5/secureflow-architect/actions/runs/53038084770/job/164230532650) · [Capturas de CI](https://github.com/GianSandoval5/secureflow-architect/actions/runs/53038084770/artifacts/18360206327) |
+
+### Qué ocurrió durante las interrupciones
+
+1. Al pausar Vault, la API conservó las conexiones a PostgreSQL. La alerta `SecureFlowVaultUnavailable` se activó y desapareció después de reanudar el servicio y rotar la contraseña.
+2. Al pausar Kafka y Redis, Ana recibió un 403. La base conservó el evento y se activó `SecureFlowAuditBacklog`. La prueba esperó a que Prometheus registrara un reintento antes de reanudar los servicios.
+3. El consumidor procesó el evento y la alerta se resolvió. Reenviar el primer mensaje incrementó las repeticiones sin cambiar los 11 eventos de Piura. Grafana mostró también el evento de Lima, para un total de 12 procesados y ninguno pendiente.
+
+![Panel local con el historial de las dos alertas y los contadores después de la recuperación](img/grafana.png)
+
+[La prueba de observabilidad](../scripts/monitoring.py) recupera desde Jaeger la traza de la lectura bloqueada mediante la cabecera de respuesta. Verifica el 403, los vínculos entre las operaciones, la presencia de más de un intento durante la pausa y las etiquetas permitidas. Comprueba además que Grafana rechaza el acceso anónimo, ejecuta las consultas de cada panel y verifica las métricas agregadas. El puerto 8080 respondió 401 al intentar consultar las métricas sin iniciar sesión. El puerto de gestión 9091 respondió 200 dentro del entorno de prueba.
+
+### Lectura de la traza en Grafana Explore
+
+En la ejecución local de las capturas, la operación HTTP duró **18,17 ms**. La traza completa duró **13,32 s** porque incluye el trabajo posterior a la respuesta. El primer intento de publicación agotó sus cuatro segundos de espera. El mensaje llegó al consumidor al recuperar Kafka y también llegó el reintento. La captura muestra ambas operaciones de consumo bajo la misma traza.
+
+![Traza del 403 con dos publicaciones y dos entregas en Grafana Explore](img/traza.png)
+
+El panel registró dos repeticiones en esta ejecución. Una provino del reintento y otra del reenvío deliberado del primer evento. Este número puede variar con los tiempos de entrega. El criterio de éxito es que el total permanezca en 12 eventos únicos y que se vacíe la cola. Estos tiempos describen una prueba de interrupción local con datos ficticios, sin carga concurrente de producción.
+
+### Actualización desde la fase 4
+
+En PostgreSQL 16 se cargaron 120 eventos y una solicitud pendiente con el esquema de la fase anterior. Se aplicó la migración dos veces. Los 120 eventos conservaron su contenido con la nueva columna vacía. A continuación se insertó una fila con contexto de traza. Se pudieron leer los 121 eventos después de reiniciar Vault. Esta comprobación adicional se realizó localmente en una base desechable.
+
 ## Verificación de la fase 4
 
 **31 de diciembre de 2026** · [Código ad83a10](https://github.com/GianSandoval5/secureflow-architect/tree/ad83a101652b7eb21984797ae12d6eb7a58e4205) · [GitHub Actions](https://github.com/GianSandoval5/secureflow-architect/actions/runs/53035302371)
@@ -145,7 +179,7 @@ mvn clean verify
 
 El resumen de cobertura se encuentra en `target/site/jacoco/index.html`. Los XML de JUnit quedan en `target/surefire-reports`.
 
-**Prueba de navegador en una instancia desechable**. El guion registra un autenticador temporal para Bruno y crea datos persistentes. Nunca lo apuntes a la demo que utilizas habitualmente. Detén primero esa demo con `docker compose down` o con `docker compose -p secureflow-v2 down` si seguiste la actualización en paralelo y verifica que los puertos 8080 y 8180 estén libres. En una terminal nueva, desde la raíz, ejecuta lo siguiente en macOS o Linux.
+**Prueba de navegador en una instancia desechable**. El guion registra un autenticador temporal para Bruno y crea datos persistentes. Nunca lo apuntes a la demo que utilizas habitualmente. Detén primero esa demo con `docker compose down` o con `docker compose -p secureflow-v2 down` si seguiste la actualización en paralelo y verifica que los puertos 8080, 8180 y 3000 estén libres. En una terminal nueva, desde la raíz, ejecuta lo siguiente en macOS o Linux.
 
 ```sh
 python3 scripts/setup.py
@@ -157,11 +191,13 @@ proyecto="secureflow-test-$(date +%s)"
 docker compose -p "$proyecto" up -d --build
 curl -fsS --retry 45 --retry-all-errors --retry-delay 2 http://localhost:8080/actuator/health
 curl -fsS --retry 45 --retry-all-errors --retry-delay 2 http://localhost:8180/realms/secureflow >/dev/null
+docker compose -p "$proyecto" exec -T prometheus promtool check config /etc/prometheus/prometheus.yml
+docker compose -p "$proyecto" exec -T prometheus promtool test rules /etc/prometheus/rules.test.yml
 docker compose -p "$proyecto" exec -T -e SF_DISPOSABLE=1 vault sh /bootstrap/check.sh
 docker compose -p "$proyecto" exec -T postgres psql -U secureflow -X -v ON_ERROR_STOP=1 < infra/vault/check.sql
 SF_DISPOSABLE=1 python scripts/browser.py
 ```
 
-El recorrido local normal comprueba la política de Vault, los permisos de PostgreSQL y la verificación de la credencial en el panel. También comprueba que la auditoría llegue a diez eventos procesados y que Redis sirva el desglose. Las pausas y el reenvío automático se ejecutan en el trabajo de integración de GitHub Actions, dentro del proyecto desechable `secureflow-ci`.
+El recorrido local normal comprueba la política de Vault, los permisos de PostgreSQL y la verificación de la credencial en el panel. También comprueba que la auditoría llegue a diez eventos procesados y que Redis sirva el desglose. Las pausas, el reenvío automático y las verificaciones de trazas y Grafana se ejecutan en el trabajo de integración de GitHub Actions, dentro del proyecto desechable `secureflow-ci`.
 
 Las capturas aparecen en `test-results/`. Para eliminar solo los volúmenes de la prueba, en esa misma terminal comprueba que `echo "$proyecto"` muestre el nombre temporal y ejecuta `docker compose -p "$proyecto" down -v`. Las credenciales y las semillas TOTP no forman parte de las evidencias.

@@ -6,6 +6,18 @@
 
 [Arquitectura y reglas](docs/arquitectura.md) · [Pruebas y cobertura](docs/pruebas.md) · [Sesiones](docs/img/sesiones.png) · [Auditoría](docs/img/auditoria.png) · [Vista móvil](docs/img/eventos-movil.png)
 
+## Fase 5 · Observabilidad de la API y de Kafka
+
+Cuando la API bloquea una lectura, responde con **403** y guarda el intento en PostgreSQL. Si Kafka está detenido, el panel de eventos lo muestra como pendiente. ¿Cómo distinguir una denegación correcta de un fallo de entrega? En Grafana puedes comparar las respuestas HTTP con los eventos pendientes y revisar la alerta. En Jaeger puedes seguir la misma lectura desde la API hasta el consumidor, incluidos los reintentos.
+
+![Panel de Grafana con el tráfico HTTP, las alertas y los eventos de ambas sedes](docs/img/grafana.png)
+
+**[GitHub Actions](https://github.com/GianSandoval5/secureflow-architect/actions/runs/53038084770)** · 65 pruebas Java aprobadas · 94,12 % de cobertura local de líneas Java · 4 reglas verificadas con promtool
+
+En la [traza de la prueba](docs/img/traza.png), la API respondió en **18,17 ms**. La auditoría terminó **13,32 s** después del inicio de la solicitud, tras recuperar Kafka. El panel registró dos entregas repetidas y mantuvo el total en 12 eventos únicos.
+
+[Probar el panel](#seguir-una-solicitud-en-grafana) · [Arquitectura y alertas](docs/arquitectura.md#observabilidad) · [Evidencias](docs/pruebas.md#verificación-de-la-fase-5)
+
 ## Fase 4 · Rotación de credenciales con Vault
 
 ¿Qué ocurre si cambia la contraseña de PostgreSQL en plena sesión? La API obtiene la nueva clave con AppRole, comprueba que puede conectarse y renueva las conexiones sin interrumpir las que están en uso. En **Seguridad**, Carla puede comprobar cuándo se verificó la credencial por última vez y cuántos cambios aplicó la API desde su arranque.
@@ -36,9 +48,9 @@ Cada usuario puede revisar sus sesiones activas y cerrar otra desde **Mis sesion
 
 ## Probar el caso en tu computadora
 
-Necesitas Git, Python 3 y Docker con Compose v2. Deja libres los puertos 8080 y 8180. La aplicación y las cuentas de ejemplo están pensadas para un laboratorio local con datos ficticios.
+Necesitas Git, Python 3 y Docker con Compose v2. Deja libres los puertos 8080, 8180 y 3000. La aplicación y las cuentas de ejemplo están pensadas para un laboratorio local con datos ficticios.
 
-### Actualizar desde las fases 2 o 3
+### Actualizar desde las fases 2, 3 o 4
 
 **Terminal nueva, en la raíz de tu clon**. Usa el nombre del proyecto de Compose que ya tiene tus datos. Si iniciaste el entorno con `-p secureflow-v2`, conserva ese parámetro en los dos comandos de Compose.
 
@@ -49,7 +61,7 @@ docker compose up -d --build
 docker compose ps
 ```
 
-El script conserva `.env` y genera los archivos privados de `.secrets/` que falten. El servicio `schema` aplica los permisos y finaliza con código 0. Vault registra la cuenta de PostgreSQL y la API procesa también la auditoría anterior. Los eventos antiguos pueden aparecer como pendientes durante la primera carga. No se requiere reiniciar la configuración de Keycloak. Continúa con el [inicio de sesión](#iniciar-sesión).
+El script conserva `.env` y genera los archivos privados de `.secrets/` que falten, incluida la clave de Grafana. El servicio `schema` aplica los permisos y finaliza con código 0. Vault registra la cuenta de PostgreSQL y la API procesa también la auditoría anterior. Los eventos antiguos pueden aparecer como pendientes durante la primera carga. No se requiere reiniciar la configuración de Keycloak. Continúa con el [inicio de sesión](#iniciar-sesión).
 
 ### Si aún tienes la fase 1
 
@@ -83,7 +95,7 @@ docker compose ps
 
 Espera a que respondan [la API](http://localhost:8080/actuator/health) y [el dominio de Keycloak](http://localhost:8180/realms/secureflow). Abre **[SecureFlow en localhost](http://localhost:8080/)** y selecciona **Ingresar con Keycloak**. Utiliza `localhost` tal como aparece en el enlace para que coincida con la dirección de retorno registrada.
 
-El script crea `.env` para las cuentas iniciales y `.secrets/` para el arranque de Vault. Conserva ambos en privado. Si `.env` ya existe, el script lo conserva. Ábrelo para consultar las contraseñas de los usuarios de demostración. Los nombres de la primera columna son los usuarios de inicio de sesión.
+El script crea `.env` para las cuentas iniciales y `.secrets/` para Vault y Grafana. Conserva ambos en privado. Si `.env` ya existe, el script lo conserva. Ábrelo para consultar las contraseñas de los usuarios de demostración. Los nombres de la primera columna son los usuarios de inicio de sesión.
 
 | Usuario | Rol y sede | Clave en .env | Qué puede hacer |
 | --- | --- | --- | --- |
@@ -128,6 +140,15 @@ Entra como **carla** y abre **Eventos**. Compara **Registrados** con **Procesado
 
 Vault también tiene programada una rotación cada 24 horas. La API revisa la credencial cada cinco segundos. El contador mide los cambios aplicados por esa instancia y vuelve a cero al reiniciar la API.
 
+### Seguir una solicitud en Grafana
+
+1. Abre [Grafana](http://localhost:3000/d/sf-ops/secureflow). Usa `admin` y la contraseña que figura a la derecha de `GF_SECURITY_ADMIN_PASSWORD=` en el archivo privado `.secrets/grafana.env`. La cuenta de operación es independiente de Keycloak.
+2. En otra ventana, inicia sesión como **ana** sin permiso vigente. Abre las herramientas de desarrollador del navegador, entra en **Red** y pulsa **Abrir informe**.
+3. Selecciona la respuesta **403** de `/api/reconciliation`. Copia únicamente el valor de la cabecera de respuesta `X-Trace-Id`. En Grafana, abre **Explore**, selecciona **Jaeger** y selecciona **TraceID**. Pega el identificador y pulsa **Run query**. La exportación puede tardar unos segundos.
+4. Localiza `api.request`, `audit.publish` y `audit.project`. Vuelve al panel **SecureFlow · Operaciones** para comparar la latencia, los códigos HTTP y los eventos procesados de todas las sedes.
+
+Para observar las alertas sin interrumpir tu instalación, consulta la [prueba de fallos controlados](docs/pruebas.md#verificación-de-la-fase-5). Las alertas se muestran en Grafana y no envían mensajes externos.
+
 ## Componentes
 
 | Componente | Implementación |
@@ -139,6 +160,7 @@ Vault también tiene programada una rotación cada 24 horas. La API revisa la cr
 | Datos | PostgreSQL 16, Spring JDBC y transacciones para las decisiones y sus eventos |
 | Eventos | Apache Kafka 3.9.1 en modo KRaft, Spring Kafka, reintentos e idempotencia en PostgreSQL |
 | Caché | Redis 7.4, claves por sede y versión, consulta alternativa en PostgreSQL |
+| Observabilidad | Micrometer, Prometheus 3.13.7, OpenTelemetry, Jaeger 2.23.0 y Grafana 12.4.18 |
 | Calidad | JUnit, MockMvc, JaCoCo, Playwright, Docker Compose y GitHub Actions |
 
 ### Detener y volver a iniciar
@@ -156,7 +178,7 @@ Los volúmenes conservan las cuentas, el segundo factor, los permisos y el histo
 
 La demo permite probar autenticación, autorización temporal, auditoría y rotación de la cuenta de PostgreSQL de la API. Keycloak usa almacenamiento local. Vault se ejecuta en modo de desarrollo, en memoria y por HTTP, sin publicar el puerto 8200 al anfitrión. En cada arranque de Vault se genera una nueva identidad AppRole y se cambia la clave de la aplicación. El informe contiene datos sintéticos. No expongas esta instalación a Internet ni uses credenciales reales.
 
-La alerta es una regla temporal sobre lecturas del informe. No analiza contraseñas fallidas, ubicaciones ni fraude. El laboratorio utiliza un único broker y una instancia de Redis sin exponer puertos al equipo anfitrión. Quedan para fases posteriores la observabilidad, DevSecOps y el despliegue en Azure.
+La alerta es una regla temporal sobre lecturas del informe. No analiza contraseñas fallidas, ubicaciones ni fraude. El laboratorio utiliza un único broker y una instancia de Redis sin exponer puertos al equipo anfitrión. Quedan para fases posteriores DevSecOps y el despliegue en Azure.
 
 **Gian Sandoval** · Software Architect
 

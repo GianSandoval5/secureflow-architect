@@ -134,7 +134,7 @@ Si Vault deja de responder, la API conserva el grupo y reintenta cinco segundos 
 flowchart TD
     A["API de acceso"] -->|"Decisión y auditoría"| P[("PostgreSQL · audit_event")]
     P -->|"Pendientes"| W["Publicador"]
-    W -->|"Sede e ID"| K["Kafka · secureflow.audit.v1"]
+    W -->|"Sede, ID y contexto de traza"| K["Kafka · secureflow.audit.v1"]
     K --> C["Consumidor"]
     C -->|"Marcar y contar en una transacción"| R[("PostgreSQL · audit_totals")]
     C -->|"Marcar como procesado"| P
@@ -171,6 +171,47 @@ El desglose por tipo se guarda durante 60 segundos con una clave de la forma `se
 | PostgreSQL · Redis sin conexión | La caché falló y se usó la tabla de contadores |
 
 Los permisos, las sesiones y las alertas de cinco minutos se siguen consultando por sus rutas originales. La caché almacena únicamente el desglose del panel de eventos. La ruta de salud del servicio permite que la API siga disponible durante fallos de Kafka o Redis. Para comprobar la entrega hay que observar el consumo y los pendientes.
+
+## Observabilidad
+
+```mermaid
+flowchart TD
+    A["API y consumidor Java"] -->|"Lectura agregada"| DB[("PostgreSQL")]
+    P["Prometheus"] -->|"Consulta cada 2 s"| A
+    A -->|"OTLP por HTTP"| J["Jaeger"]
+    P --> R["Evaluación de alertas"]
+    G["Grafana · localhost:3000"] -->|"PromQL"| P
+    G -->|"Consulta por ID"| J
+```
+
+[Micrometer](../src/main/java/pe/secureflow/OperationsMetrics.java) toma una instantánea global de la auditoría cada dos segundos. La consulta de Prometheus lee valores en memoria. Si falla la lectura SQL, el indicador `secureflow_audit_readable` vale cero y los contadores se presentan como valores no disponibles. Un error de lectura no equivale a una cola vacía. La consulta recorre el historial y debe revisarse antes de aumentar el volumen o el número de réplicas.
+
+Los contadores de procesados, pendientes y eventos con reintento cuentan filas. El de duplicados suma entregas repetidas. La serie de latencia calcula el percentil 95 a partir de los histogramas HTTP de las rutas `/api/` durante 30 segundos. Sin tráfico reciente puede quedar un intervalo sin datos. Los resultados del panel de operación incluyen todas las sedes. Los perfiles y consultas del panel de auditoría siguen limitados por sede.
+
+### Cómo se conserva una traza
+
+[El filtro de OpenTelemetry](../src/main/java/pe/secureflow/AuditTracing.java) genera una traza propia para la solicitud que llega a la API y devuelve el identificador en `X-Trace-Id`. No acepta el contexto de traza del navegador. La auditoría guarda `traceparent` junto al evento. Es una columna opcional para conservar los registros anteriores.
+
+1. `api.request` guarda el resultado HTTP, incluido un 403 por falta de permiso.
+2. Cada intento de `audit.publish` recupera el contexto de la fila y escribe su propio `traceparent` en la cabecera de Kafka.
+3. `audit.project` utiliza esa cabecera para enlazar la entrega con su publicación. Si falta o es inválida se inicia una traza independiente. La autorización y la deduplicación no dependen del contenido de la traza.
+
+La API y el consumidor comparten proceso en la demo. Los límites asíncronos son la fila pendiente y el mensaje de Kafka. La exportación usa lotes y una cola limitada en memoria. Puede perder trazas si Jaeger no responde. PostgreSQL sigue siendo el registro de auditoría. Las trazas excluyen cuerpos, JWT, cabeceras de autenticación, datos de sesión, nombres y motivos.
+
+### Reglas de operación
+
+[Prometheus](../infra/monitoring/prometheus.yml) evalúa las [cuatro reglas](../infra/monitoring/rules.yml) cada dos segundos. El plazo se cuenta desde que se detecta la condición. Las pausas, los sondeos de la API y la actualización de Grafana pueden añadir demora.
+
+| Alerta | Condición sostenida | Primera comprobación |
+| --- | --- | --- |
+| `SecureFlowVaultUnavailable` | Verificación de credencial fallida durante 4 s | Estado de Vault y última verificación en Seguridad |
+| `SecureFlowAuditBacklog` | Algún evento pendiente durante 6 s | Comparar pendientes y reintentos, revisar Kafka y el consumidor |
+| `SecureFlowAuditReadFailed` | Sin lectura correcta del agregado durante 10 s | Conectividad y permisos de PostgreSQL |
+| `SecureFlowScrapeDown` | Prometheus sin poder leer la API durante 20 s | Estado de la API y conectividad interna al puerto 9091 |
+
+El panel muestra las alertas activas y su historial. No hay notificaciones externas configuradas. Los umbrales breves se eligieron para el laboratorio. La alerta de pendientes también puede dispararse si la cola nunca llega a vaciarse con tráfico sostenido.
+
+Prometheus, Jaeger y el puerto de gestión de Spring quedan dentro de la red de Compose. Grafana requiere autenticación y solo publica el puerto 3000 en la interfaz local. Los datos de operación son temporales. Prometheus retiene seis horas y Jaeger conserva hasta 5 000 trazas en memoria. Las credenciales del administrador de Grafana se generan por separado en `.secrets/grafana.env`.
 
 ## Contrato HTTP
 
