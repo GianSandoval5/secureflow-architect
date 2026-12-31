@@ -28,6 +28,8 @@ public class SecureFlow {
             .authorizeHttpRequests(a -> a
                 .dispatcherTypeMatchers(jakarta.servlet.DispatcherType.ERROR).permitAll()
                 .requestMatchers("/", "/index.html", "/app.js", "/style.css", "/actuator/health").permitAll()
+                .requestMatchers(request -> request.getLocalPort() == 9091
+                    && "/actuator/prometheus".equals(request.getRequestURI())).permitAll()
                 .requestMatchers("/api/**").authenticated()
                 .anyRequest().denyAll())
             .headers(h -> h.contentSecurityPolicy(p -> p.policyDirectives(

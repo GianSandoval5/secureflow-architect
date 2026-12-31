@@ -67,7 +67,9 @@ def capture(page, name):
 with sync_playwright() as pw:
     browser = pw.chromium.launch()
     ana = login("ana")
-    click(ana, "Abrir informe ↗")
+    with ana.expect_response(lambda r: r.url.endswith("/api/reconciliation")) as blocked:
+        click(ana, "Abrir informe ↗")
+    trace = blocked.value.headers.get("x-trace-id")
     expect(ana.get_by_role("alert")).to_contain_text("Acceso denegado")
     request(ana, "Validar diferencias del cierre de caja")
     diego = login("diego")
@@ -146,6 +148,9 @@ with sync_playwright() as pw:
     verify_dashboard(carla, capture)
     if os.getenv("SF_FAULTS") == "1":
         docker_faults(carla, ana, capture)
+        import monitoring
+        monitoring.verify_trace(trace)
+        monitoring.verify_dashboard(browser, capture)
     click(carla, "Cerrar sesión ↗")
     expect(carla.locator(".welcome button")).to_be_enabled()
     assert not errors, errors

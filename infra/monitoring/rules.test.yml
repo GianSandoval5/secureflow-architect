@@ -1,0 +1,75 @@
+rule_files: [rules.yml]
+evaluation_interval: 2s
+tests:
+  - name: SecureFlowScrapeDown
+    interval: 2s
+    input_series:
+      - series: 'up{job="secureflow"}'
+        values: '0x10 1x2'
+    alert_rule_test:
+      - eval_time: 18s
+        alertname: SecureFlowScrapeDown
+        exp_alerts: []
+      - eval_time: 20s
+        alertname: SecureFlowScrapeDown
+        exp_alerts:
+          - exp_labels: {job: secureflow, severity: critical}
+            exp_annotations:
+              summary: "Prometheus no puede consultar las métricas de la API."
+      - eval_time: 22s
+        alertname: SecureFlowScrapeDown
+        exp_alerts: []
+  - name: SecureFlowVaultUnavailable
+    interval: 2s
+    input_series:
+      - series: 'secureflow_vault_healthy{job="secureflow"}'
+        values: '0x2 1x2'
+    alert_rule_test:
+      - eval_time: 2s
+        alertname: SecureFlowVaultUnavailable
+        exp_alerts: []
+      - eval_time: 4s
+        alertname: SecureFlowVaultUnavailable
+        exp_alerts:
+          - exp_labels: {job: secureflow, severity: warning}
+            exp_annotations:
+              summary: "La API no ha podido verificar la credencial de PostgreSQL."
+      - eval_time: 6s
+        alertname: SecureFlowVaultUnavailable
+        exp_alerts: []
+  - name: SecureFlowAuditBacklog
+    interval: 2s
+    input_series:
+      - series: 'secureflow_audit_pending{job="secureflow"}'
+        values: '1x3 0x2'
+    alert_rule_test:
+      - eval_time: 4s
+        alertname: SecureFlowAuditBacklog
+        exp_alerts: []
+      - eval_time: 6s
+        alertname: SecureFlowAuditBacklog
+        exp_alerts:
+          - exp_labels: {job: secureflow, severity: warning}
+            exp_annotations:
+              summary: "Hay eventos de auditoría pendientes de procesamiento."
+      - eval_time: 8s
+        alertname: SecureFlowAuditBacklog
+        exp_alerts: []
+  - name: SecureFlowAuditReadFailed
+    interval: 2s
+    input_series:
+      - series: 'secureflow_audit_readable{job="secureflow"}'
+        values: '0x5 1x2'
+    alert_rule_test:
+      - eval_time: 8s
+        alertname: SecureFlowAuditReadFailed
+        exp_alerts: []
+      - eval_time: 10s
+        alertname: SecureFlowAuditReadFailed
+        exp_alerts:
+          - exp_labels: {job: secureflow, severity: critical}
+            exp_annotations:
+              summary: "No se pueden consultar los contadores de auditoría."
+      - eval_time: 12s
+        alertname: SecureFlowAuditReadFailed
+        exp_alerts: []

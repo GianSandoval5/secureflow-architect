@@ -8,7 +8,7 @@ import org.springframework.stereotype.Repository;
 
 @Repository
 class AuditOutbox {
-    record Ticket(long id, String site) {}
+    record Ticket(long id, String site, String parent) {}
 
     private final JdbcClient db;
     private final Clock clock;
@@ -20,11 +20,11 @@ class AuditOutbox {
 
     List<Ticket> ready() {
         return db.sql("""
-            SELECT id,site FROM audit_event
+            SELECT id,site,traceparent FROM audit_event
             WHERE projected_at IS NULL AND (next_attempt_at IS NULL OR next_attempt_at <= ?)
             ORDER BY id LIMIT 32
             """).param(Timestamp.from(clock.instant()))
-            .query((rs, i) -> new Ticket(rs.getLong("id"), rs.getString("site"))).list();
+            .query((rs, i) -> new Ticket(rs.getLong("id"), rs.getString("site"), rs.getString("traceparent"))).list();
     }
 
     // Claim a short lease in a single statement. Never hold a DB lock across Kafka I/O.

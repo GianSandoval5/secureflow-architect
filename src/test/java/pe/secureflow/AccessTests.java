@@ -8,6 +8,9 @@ import java.util.UUID;
 import java.time.Duration;
 import java.util.concurrent.CompletableFuture;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
+import org.apache.kafka.clients.producer.ProducerRecord;
+import org.mockito.ArgumentCaptor;
+import java.nio.charset.StandardCharsets;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.redis.RedisConnectionFailureException;
 import org.springframework.data.redis.core.StringRedisTemplate;
@@ -46,6 +49,9 @@ class AccessTests {
     @Autowired MockMvc mvc;
     @Autowired JdbcTemplate db;
     @Autowired ObjectMapper json;
+    @Autowired AuditTracing tracing;
+    @Autowired OperationsMetrics operations;
+    @Autowired io.micrometer.core.instrument.MeterRegistry meters;
     @Autowired AuditOutbox outbox;
     @Autowired AuditProjection projection;
     @MockitoBean StringRedisTemplate redis;
@@ -274,7 +280,7 @@ class AccessTests {
         mvc.perform(get(SUMMARY).with(carla)).andExpect(jsonPath("$.blocked").value(0));
     }
     private AuditStream stream() {
-        return new AuditStream(kafka, outbox, projection);
+        return new AuditStream(kafka, outbox, projection, tracing);
     }
 
     private long event() {
@@ -292,18 +298,57 @@ class AccessTests {
         verifyNoInteractions(values);
     }
 
+    @Test void operationsAreInternal() throws Exception {
+        mvc.perform(get("/actuator/prometheus")).andExpect(status().isUnauthorized());
+        mvc.perform(get("/actuator/prometheus").with(carla)).andExpect(status().isForbidden());
+        mvc.perform(get("/actuator/health")).andExpect(status().isOk()).andExpect(jsonPath("$.status").value("UP"));
+    }
+
+    @Test void gaugesReflectCommittedAuditOnly() throws Exception {
+        when(vault.status()).thenReturn(new VaultPool.Status(true, NOW, 3));
+        create();
+        operations.refresh();
+        assertThat(meters.get("secureflow.audit.pending").gauge().value()).isEqualTo(1);
+        assertThat(meters.get("secureflow.vault.healthy").gauge().value()).isEqualTo(1);
+        assertThat(meters.get("secureflow.vault.rotations").gauge().value()).isEqualTo(3);
+        projection.apply("piura", event());
+        projection.apply("piura", event());
+        operations.refresh();
+        assertThat(meters.get("secureflow.audit.pending").gauge().value()).isZero();
+        assertThat(meters.get("secureflow.audit.processed").gauge().value()).isEqualTo(1);
+        assertThat(meters.get("secureflow.audit.duplicates").gauge().value()).isEqualTo(1);
+    }
+
+    @Test void apiGeneratesItsOwnTraceAndNeverReturnsContextInAudit() throws Exception {
+        String foreign = "00-12345678901234567890123456789012-1234567890123456-01";
+        var response = mvc.perform(get(REPORT).header("traceparent", foreign).with(ana))
+            .andExpect(status().isForbidden()).andReturn().getResponse();
+        String trace = response.getHeader("X-Trace-Id");
+        assertThat(trace).matches("[a-f0-9]{32}").isNotEqualTo(foreign.substring(3, 35));
+        assertThat(outbox.ready().getFirst().parent()).startsWith("00-" + trace + "-");
+        mvc.perform(get(AUDIT).with(carla)).andExpect(jsonPath("$[0].traceparent").doesNotExist());
+    }
+
     @Test void acknowledgedDeliveryRetriesUntilProjected() throws Exception {
         create();
         var id = event();
-        when(kafka.send(AuditStream.TOPIC,"piura",Long.toString(id)))
+        String parent = outbox.ready().getFirst().parent();
+        when(kafka.send(any(ProducerRecord.class)))
             .thenReturn(CompletableFuture.completedFuture(null));
         stream().publish();
-        verify(kafka).send(AuditStream.TOPIC,"piura",Long.toString(id));
+        var capture = ArgumentCaptor.forClass(ProducerRecord.class);
+        verify(kafka).send(capture.capture());
+        var sent = capture.getValue();
+        assertThat(sent.topic()).isEqualTo(AuditStream.TOPIC);
+        assertThat(sent.key()).isEqualTo("piura");
+        assertThat(sent.value()).isEqualTo(Long.toString(id));
+        String context = new String(sent.headers().lastHeader("traceparent").value(), StandardCharsets.US_ASCII);
+        assertThat(context).startsWith(parent.substring(0, 36)).isNotEqualTo(parent);
         assertThat(outbox.ready()).isEmpty();
         when(clock.instant()).thenReturn(NOW.plusSeconds(119));
         assertThat(outbox.claim(id)).isFalse();
         when(clock.instant()).thenReturn(NOW.plusSeconds(120));
-        assertThat(outbox.ready()).containsExactly(new AuditOutbox.Ticket(id,"piura"));
+        assertThat(outbox.ready()).containsExactly(new AuditOutbox.Ticket(id,"piura",parent));
         stream().consume(record("piura",Long.toString(id)));
         assertThat(outbox.claim(id)).isFalse();
         assertThat(outbox.ready()).isEmpty();
@@ -312,7 +357,7 @@ class AccessTests {
     @Test void failedProducerLeavesOriginalEventForRetry() throws Exception {
         create();
         var id = event();
-        when(kafka.send(anyString(), anyString(), anyString()))
+        when(kafka.send(any(ProducerRecord.class)))
             .thenReturn(CompletableFuture.failedFuture(new IllegalStateException("offline")));
         stream().publish();
         assertThat(outbox.claim(id)).isFalse();

@@ -51,8 +51,8 @@ class SecurityController {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND);
         }
         keycloak.terminate(jwt, id);
-        db.sql("INSERT INTO audit_event(occurred_at,actor,site,action) VALUES (?,?,?,'REMOTE_LOGOUT')")
-            .params(Timestamp.from(clock.instant()), a.name(), a.site()).update();
+        db.sql("INSERT INTO audit_event(occurred_at,actor,site,action,traceparent) VALUES (?,?,?,'REMOTE_LOGOUT',?)")
+            .params(Timestamp.from(clock.instant()), a.name(), a.site()).param(AuditTracing.current()).update();
     }
 
     @GetMapping("/credentials")

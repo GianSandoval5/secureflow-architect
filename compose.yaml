@@ -38,7 +38,8 @@ services:
         condition: service_completed_successfully
     volumes:
       - ./infra/vault:/bootstrap:ro
-      - ./.secrets:/run/secrets:ro
+      - ./.secrets/vault-root:/run/secrets/vault-root:ro
+      - ./.secrets/rotator:/run/secrets/rotator:ro
       - identity-db:/identity
     tmpfs: [/tmp]
     healthcheck:
@@ -85,6 +86,34 @@ services:
   redis:
     image: redis:7.4-alpine
     command: ["redis-server", "--save", "", "--appendonly", "no", "--maxmemory", "64mb", "--maxmemory-policy", "allkeys-lru"]
+  prometheus:
+    image: prom/prometheus:v3.13.7
+    command: ["--config.file=/etc/prometheus/prometheus.yml", "--storage.tsdb.path=/prometheus", "--storage.tsdb.retention.time=6h"]
+    volumes:
+      - ./infra/monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./infra/monitoring/rules.yml:/etc/prometheus/rules.yml:ro
+      - ./infra/monitoring/rules.test.yml:/etc/prometheus/rules.test.yml:ro
+  jaeger:
+    image: jaegertracing/jaeger:2.23.0
+    command: ["--config=/etc/secureflow/jaeger.yml"]
+    volumes:
+      - ./infra/monitoring/jaeger.yml:/etc/secureflow/jaeger.yml:ro
+  grafana:
+    image: grafana/grafana:12.4.18
+    env_file: .secrets/grafana.env
+    environment:
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_AUTH_ANONYMOUS_ENABLED: "false"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_PLUGINS_PREINSTALL_DISABLED: "true"
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /opt/secureflow/operations.json
+    ports:
+      - "127.0.0.1:3000:3000"
+    volumes:
+      - ./infra/monitoring/provisioning/datasources:/etc/grafana/provisioning/datasources:ro
+      - ./infra/monitoring/provisioning/dashboards:/etc/grafana/provisioning/dashboards:ro
+      - ./infra/monitoring/dashboards:/opt/secureflow:ro
   app:
     build: .
     volumes:
@@ -103,6 +132,7 @@ services:
     environment:
       DB_URL: jdbc:postgresql://postgres:5432/secureflow
       VAULT_ADDR: http://vault:8200
+      OTLP_TRACES_URL: http://jaeger:4318/v1/traces
       KAFKA_BOOTSTRAP: kafka:9092
       REDIS_HOST: redis
       KEYCLOAK_INTERNAL: http://keycloak:8080

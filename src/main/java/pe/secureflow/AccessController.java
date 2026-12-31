@@ -149,8 +149,8 @@ public class AccessController {
     }
 
     private void recordEvent(Actor a, String action, Long id) {
-        db.sql("INSERT INTO audit_event(occurred_at,actor,site,action,request_id) VALUES (?,?,?,?,?)")
+        db.sql("INSERT INTO audit_event(occurred_at,actor,site,action,request_id,traceparent) VALUES (?,?,?,?,?,?)")
             .param(Timestamp.from(clock.instant())).param(a.name()).param(a.site()).param(action)
-            .param(id).update();
+            .param(id).param(AuditTracing.current()).update();
     }
 }

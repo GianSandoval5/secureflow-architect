@@ -1,5 +1,9 @@
 package pe.secureflow;
 
+import io.opentelemetry.api.trace.SpanKind;
+import io.opentelemetry.api.trace.StatusCode;
+import java.nio.charset.StandardCharsets;
+import org.apache.kafka.clients.producer.ProducerRecord;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
@@ -26,8 +30,10 @@ class AuditStream {
     private final KafkaTemplate<String, String> kafka;
     private final AuditOutbox outbox;
     private final AuditProjection projection;
+    private final AuditTracing tracing;
 
-    AuditStream(KafkaTemplate<String, String> kafka, AuditOutbox outbox, AuditProjection projection) {
+    AuditStream(KafkaTemplate<String, String> kafka, AuditOutbox outbox, AuditProjection projection, AuditTracing tracing) {
+        this.tracing = tracing;
         this.kafka = kafka;
         this.outbox = outbox;
         this.projection = projection;
@@ -42,16 +48,23 @@ class AuditStream {
     void publish() {
         for (var ticket : outbox.ready()) {
             if (!outbox.claim(ticket.id())) continue;
-            try {
-                kafka.send(TOPIC, ticket.site(), Long.toString(ticket.id())).get(5, TimeUnit.SECONDS);
+            var span = tracing.start("audit.publish", SpanKind.PRODUCER, ticket.parent());
+            try (var scope = span.makeCurrent()) {
+                var message = new ProducerRecord<>(TOPIC, ticket.site(), Long.toString(ticket.id()));
+                message.headers().add(AuditTracing.HEADER, AuditTracing.current().getBytes(StandardCharsets.US_ASCII));
+                kafka.send(message).get(5, TimeUnit.SECONDS);
                 outbox.published(ticket.id());
             } catch (InterruptedException stop) {
+                span.setStatus(StatusCode.ERROR);
                 Thread.currentThread().interrupt();
                 return;
             } catch (ExecutionException | TimeoutException | KafkaException | org.springframework.kafka.KafkaException retry) {
+                span.setStatus(StatusCode.ERROR);
                 log.warn("Kafka delivery deferred for audit event {} ({})",
                     ticket.id(), retry.getClass().getSimpleName());
                 return;
+            } finally {
+                span.end();
             }
         }
     }
@@ -65,6 +78,18 @@ class AuditStream {
             log.warn("Ignoring invalid audit ID at partition {} offset {}", message.partition(), message.offset());
             return;
         }
-        if (id > 0 && message.key() != null) projection.apply(message.key(), id);
+        if (id <= 0 || message.key() == null) return;
+        var header = message.headers().lastHeader(AuditTracing.HEADER);
+        String parent = header != null && header.value() != null && header.value().length == 55
+            ? new String(header.value(), StandardCharsets.US_ASCII) : null;
+        var span = tracing.start("audit.project", SpanKind.CONSUMER, parent);
+        try (var scope = span.makeCurrent()) {
+            projection.apply(message.key(), id);
+        } catch (RuntimeException failure) {
+            span.setStatus(StatusCode.ERROR);
+            throw failure;
+        } finally {
+            span.end();
+        }
     }
 }

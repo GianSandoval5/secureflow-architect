@@ -1,0 +1,27 @@
+groups:
+  - name: secureflow
+    rules:
+      - alert: SecureFlowScrapeDown
+        expr: up{job="secureflow"} == 0
+        for: 20s
+        labels: {severity: critical}
+        annotations:
+          summary: "Prometheus no puede consultar las métricas de la API."
+      - alert: SecureFlowVaultUnavailable
+        expr: secureflow_vault_healthy{job="secureflow"} == 0
+        for: 4s
+        labels: {severity: warning}
+        annotations:
+          summary: "La API no ha podido verificar la credencial de PostgreSQL."
+      - alert: SecureFlowAuditBacklog
+        expr: secureflow_audit_pending{job="secureflow"} > 0
+        for: 6s
+        labels: {severity: warning}
+        annotations:
+          summary: "Hay eventos de auditoría pendientes de procesamiento."
+      - alert: SecureFlowAuditReadFailed
+        expr: secureflow_audit_readable{job="secureflow"} == 0
+        for: 10s
+        labels: {severity: critical}
+        annotations:
+          summary: "No se pueden consultar los contadores de auditoría."

@@ -59,6 +59,10 @@ jobs:
           python scripts/setup.py
           docker compose config --quiet
           docker compose up --build -d
+      - name: Check Prometheus rules and recovery windows
+        run: |
+          docker compose exec -T prometheus promtool check config /etc/prometheus/prometheus.yml
+          docker compose exec -T prometheus promtool test rules /etc/prometheus/rules.test.yml
       - name: Prepare browser
         run: |
           pip install playwright==1.56.0 pyotp==2.9.0
@@ -67,10 +71,12 @@ jobs:
         run: |
           docker compose exec -T -e SF_DISPOSABLE=1 vault sh /bootstrap/check.sh
           docker compose exec -T postgres psql -U secureflow -X -v ON_ERROR_STOP=1 < infra/vault/check.sql
-      - name: Verify Keycloak, live rotation, Kafka redelivery and Redis recovery
+      - name: Verify identity, live rotation, Kafka, Redis, alert recovery, trace continuity and Grafana
         run: |
           curl -fsS --retry 45 --retry-all-errors --retry-delay 2 http://localhost:8080/actuator/health
           curl -fsS --retry 45 --retry-all-errors --retry-delay 2 http://localhost:8180/realms/secureflow >/dev/null
+          curl -fsS --retry 30 --retry-all-errors --retry-delay 2 http://127.0.0.1:3000/api/health >/dev/null
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://localhost:8080/actuator/prometheus)" = 401
           SF_DISPOSABLE=1 SF_FAULTS=1 python scripts/browser.py
       - uses: actions/upload-artifact@v4
         with:

@@ -19,11 +19,13 @@ else:
 
 directory = env.parent / ".secrets"
 directory.mkdir(mode=0o700, exist_ok=True)
-for key in ("vault-root", "rotator"):
+for key in ("vault-root", "rotator", "grafana.env"):
     try:
         fd = os.open(directory / key, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
     except FileExistsError:
         continue
     with os.fdopen(fd, "w") as output:
+        if key == "grafana.env":
+            output.write("GF_SECURITY_ADMIN_PASSWORD=")
         output.write(secrets.token_hex(32))
     print(f"Se creó .secrets/{key} para el laboratorio. No compartas este archivo.")

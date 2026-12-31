@@ -1,0 +1,15 @@
+global:
+  scrape_interval: 2s
+  scrape_timeout: 1500ms
+  evaluation_interval: 2s
+rule_files:
+  - rules.yml
+scrape_configs:
+  - job_name: secureflow
+    metrics_path: /actuator/prometheus
+    static_configs:
+      - targets: ["app:9091"]
+    metric_relabel_configs:
+      - source_labels: [__name__]
+        regex: "secureflow_.*|http_server_requests_seconds_.*|jvm_memory_used_bytes|process_cpu_usage|hikaricp_connections_active"
+        action: keep

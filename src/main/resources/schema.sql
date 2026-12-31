@@ -22,6 +22,8 @@ CREATE TABLE IF NOT EXISTS audit_event (
 );
 CREATE INDEX IF NOT EXISTS by_site_time ON audit_event(site,occurred_at);
 
+-- Nullable for historical events. W3C version 00 only, without baggage.
+ALTER TABLE audit_event ADD COLUMN IF NOT EXISTS traceparent VARCHAR(55);
 -- Audit rows are also durable outbox entries, including records from earlier releases.
 ALTER TABLE audit_event ADD COLUMN IF NOT EXISTS attempts INTEGER DEFAULT 0 NOT NULL;
 ALTER TABLE audit_event ADD COLUMN IF NOT EXISTS next_attempt_at TIMESTAMP WITH TIME ZONE;

@@ -46,18 +46,25 @@ def verify_dashboard(page, capture):
 def exercise(page, analyst, capture, control, replay):
     control("pause")
     try:
-        analyst.get_by_role("button", name="Abrir informe ↗", exact=True).click()
+        with analyst.expect_response(lambda r: r.url.endswith("/api/reconciliation")) as blocked:
+            analyst.get_by_role("button", name="Abrir informe ↗", exact=True).click()
+        trace = blocked.value.headers.get("x-trace-id")
         expect(analyst.get_by_role("alert")).to_contain_text("Acceso denegado")
         refresh_until(page, lambda: counts(page) == ["11", "10", "1"] and source(page) == "FALLBACK")
         assert total(page) == 10
         capture(page, "contingencia")
         print("OK: Kafka and Redis paused, permission denied, audit persisted, 1 pending, PostgreSQL fallback", flush=True)
         # Keep the broker unavailable until the initial send has timed out.
-        time.sleep(7)
+        import monitoring
+        monitoring.alert("SecureFlowAuditBacklog", True)
+        monitoring.until(lambda: (monitoring.value("secureflow_audit_retried") or 0) >= 1,
+                         "No retry observed while Kafka was paused")
     finally:
         control("unpause")
     refresh_until(page, lambda: counts(page) == ["11", "11", "0"] and source(page) == "REDIS")
     assert total(page) == 11
+    monitoring.alert("SecureFlowAuditBacklog", False)
+    monitoring.verify_trace(trace, retry=True)
     print("OK: services recovered, 11/11 processed, Redis serving the new version", flush=True)
     before = int(page.locator('[data-test="duplicates"]').inner_text())
     replay()
@@ -82,12 +89,15 @@ def exercise_vault(page, capture, control):
         refresh_until(page, lambda: page.locator(".credentials.degraded").count() == 1, 35)
         assert int(rotations.inner_text()) == before
         capture(page, "vault-pausa")
+        import monitoring
+        monitoring.alert("SecureFlowVaultUnavailable", True)
     finally:
         control("unpause")
     control("rotate")
     refresh_until(page, lambda: int(rotations.inner_text()) == before + 1, 45)
     expect(page.locator(".credentials")).to_contain_text("Vault verificado")
     expect(page.locator(".security-stats strong")).to_have_text(["3", "1", "1"])
+    monitoring.alert("SecureFlowVaultUnavailable", False)
     print("OK: Vault paused, SQL available, rotation applied in the same API process", flush=True)
 
 
