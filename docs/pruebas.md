@@ -2,20 +2,56 @@
 
 [Inicio](../README.md) · [Arquitectura](arquitectura.md) · [Flujo de integración](../.github/workflows/ci.yml)
 
-**31 de diciembre de 2026** · [Código 3d67698](https://github.com/GianSandoval5/secureflow-architect/tree/3d67698e0bd0c902f4e58fc32fdcdba4a9daf80a) · [GitHub Actions](https://github.com/GianSandoval5/secureflow-architect/actions/runs/53003123698)
+**31 de diciembre de 2026** · [Código acd89fc](https://github.com/GianSandoval5/secureflow-architect/tree/acd89fc421b758c43a445cd7f1c8b52c7cd99d0e) · [GitHub Actions](https://github.com/GianSandoval5/secureflow-architect/actions/runs/53007697325)
 
-## Verificación de la fase 2
+## Verificación de la fase 3
 
 | Prueba | Resultado | Evidencia |
 | --- | --- | --- |
-| API y cliente HTTP con Java 21 | 34 casos aprobados, cero fallos y cero omitidos | [JUnit y MockMvc](https://github.com/GianSandoval5/secureflow-architect/actions/runs/53003123698/job/164114047816) |
-| JaCoCo local | 176 de 182 líneas cubiertas (96,70 %) y 59 de 71 ramas (83,10 %). El mínimo de líneas en CI es 85 % | [Informe de CI](https://github.com/GianSandoval5/secureflow-architect/actions/runs/53003123698/artifacts/18345172139) |
-| Web con Node 24 | Compilación Angular aprobada y cero vulnerabilidades notificadas por npm audit en esta ejecución | [Registro de compilación](https://github.com/GianSandoval5/secureflow-architect/actions/runs/53003123698/job/164114047860) |
-| Navegador | Cuatro usuarios, dos sedes, cierre remoto, segundo factor y diez eventos finales en Piura | [Guion de Playwright](../scripts/browser.py) |
+| Java 21 | 48 pruebas aprobadas, cero fallos y cero omitidas | [JUnit y MockMvc](https://github.com/GianSandoval5/secureflow-architect/actions/runs/53007697325/job/164129432167) |
+| JaCoCo local | 270 de 280 líneas (96,43 %) y 91 de 107 ramas (85,05 %). El mínimo de líneas en CI es 85 % | [Reportes XML y HTML](https://github.com/GianSandoval5/secureflow-architect/actions/runs/53007697325/artifacts/18347746907) |
+| Web con Node 24 | Compilación Angular aprobada y cero vulnerabilidades notificadas por npm audit en esta ejecución | [Registro de compilación](https://github.com/GianSandoval5/secureflow-architect/actions/runs/53007697325/job/164129432129) |
+| Chromium | Sesiones, TOTP, separación por sede, auditoría y recuperación ante interrupciones | [Integración con Docker Compose](https://github.com/GianSandoval5/secureflow-architect/actions/runs/53007697325/job/164129431724) |
 
-Los tres trabajos finalizaron correctamente. La [integración en Docker Compose](https://github.com/GianSandoval5/secureflow-architect/actions/runs/53003123698/job/164114047424) repitió el recorrido en un entorno limpio de Ubuntu 24.04 y publicó [las capturas de Chromium](https://github.com/GianSandoval5/secureflow-architect/actions/runs/53003123698/artifacts/18346210880).
+La [fase 2](https://github.com/GianSandoval5/secureflow-architect/actions/runs/53003123698) tenía 34 pruebas y 96,70 % de cobertura local de líneas. La fase 3 añadió 14 casos. Entre ellos hay entregas simultáneas del mismo evento, recuperación tras un error de escritura, aislamiento de caché por sede, versiones y respuestas de Redis dañadas o no disponibles.
 
-En la [fase anterior](https://github.com/GianSandoval5/secureflow-architect/actions/runs/52936585072) se aprobaron 16 pruebas con una cobertura de líneas del 95,24 %. Al ampliar el proyecto se mantuvo el mínimo del 85 %.
+La ejecución de CI publicó [las capturas de Chromium](https://github.com/GianSandoval5/secureflow-architect/actions/runs/53007697325/artifacts/18347209288). Los [guiones de integración](../scripts/resilience.py) separan la lectura del panel de las pruebas que interrumpen servicios.
+
+## Prueba de interrupción y recuperación
+
+En local se utilizaron procesos independientes de Kafka 3.9.1, Redis 7.4.7, PostgreSQL 16, Keycloak 26.8.4, Java y Chromium. Las pruebas de GitHub Actions usan contenedores y una base desechable. Los datos son sintéticos.
+
+| Paso en Piura | Registrados | Procesados | Pendientes | Desglose |
+| --- | ---: | ---: | ---: | --- |
+| Panel al día | 10 | 10 | 0 | Redis |
+| Kafka y Redis pausados, nueva lectura sin permiso | 11 | 10 | 1 | PostgreSQL |
+| Servicios reanudados | 11 | 11 | 0 | Redis |
+| Reenvío del primer mensaje | 11 | 11 | 0 | Redis |
+
+La solicitud de Diego quedó en Lima. Los números de la tabla corresponden exclusivamente a Piura. La última fila prueba el efecto de la entrega duplicada sobre los contadores.
+
+![Panel con diez eventos procesados antes de la interrupción](img/eventos.png)
+
+Al detener temporalmente los dos servicios, Ana siguió sin poder consultar el informe. Se guardó el intento y se conservó el último desglose procesado.
+
+![El panel de contingencia muestra un evento pendiente y PostgreSQL como fuente](img/contingencia.png)
+
+Tras la recuperación se reenvió el ID 1 con la clave de Piura. La captura local muestra una entrega repetida descartada. La suma de los tipos siguió en 11.
+
+![El panel muestra once eventos procesados y una repetición descartada](img/recuperacion.png)
+
+<details>
+<summary>Ver el flujo de eventos en el móvil</summary>
+
+<img src="img/eventos-movil.png" width="390" alt="Distribución de eventos de Piura en Chromium móvil">
+
+</details>
+
+### Actualización de la fase 2
+
+En una comprobación local adicional se inicializó PostgreSQL con el esquema de la fase 2, una solicitud pendiente y 120 eventos sintéticos. La aplicación arrancó antes que Kafka y Redis. Al iniciar Kafka se procesaron 80 eventos de Piura y 40 de Lima. Al reiniciar la aplicación se mantuvieron los 120 registros procesados y la solicitud pendiente. Esta comprobación de migración es independiente del recorrido de Chromium.
+
+## Pruebas de identidad y autorización
 
 Los [11 casos del cliente de Keycloak](../src/test/java/pe/secureflow/KeycloakSessionsTests.java) usan un servidor HTTP local controlado para simular respuestas correctas, datos incompletos, rechazo de credenciales, recurso inexistente, fallos del proveedor y demora excesiva. La prueba de navegador utiliza Keycloak real.
 
@@ -96,5 +132,7 @@ curl -fsS --retry 45 --retry-all-errors --retry-delay 2 http://localhost:8080/ac
 curl -fsS --retry 45 --retry-all-errors --retry-delay 2 http://localhost:8180/realms/secureflow >/dev/null
 SF_DISPOSABLE=1 python scripts/browser.py
 ```
+
+El recorrido local normal comprueba que el panel llegue a diez eventos procesados y que Redis sirva el desglose. Las pausas y el reenvío automático se ejecutan en el trabajo de integración de GitHub Actions, dentro del proyecto desechable `secureflow-ci`.
 
 Las capturas aparecen en `test-results/`. Para eliminar solo los volúmenes de la prueba, en esa misma terminal comprueba que `echo "$proyecto"` muestre el nombre temporal y ejecuta `docker compose -p "$proyecto" down -v`. Las credenciales y las semillas TOTP no forman parte de las evidencias.

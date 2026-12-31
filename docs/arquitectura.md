@@ -89,6 +89,50 @@ La importación de inicio conserva los dominios que ya existen. Para mantener la
 3. Reconstruir el servicio desde la raíz del repositorio con `docker compose up -d --build`. Cerrar las sesiones anteriores e ingresar de nuevo para obtener un token con los cambios.
 4. Verificar que **Mis sesiones** muestre la sesión actual. Si se prefiere probar desde cero, el [README](../README.md) explica cómo crear un proyecto de Compose independiente.
 
+## Entrega y procesamiento de eventos
+
+```mermaid
+flowchart TD
+    A["API de acceso"] -->|"Decisión y auditoría"| P[("PostgreSQL · audit_event")]
+    P -->|"Pendientes"| W["Publicador"]
+    W -->|"Sede e ID"| K["Kafka · secureflow.audit.v1"]
+    K --> C["Consumidor"]
+    C -->|"Marcar y contar en una transacción"| R[("PostgreSQL · audit_totals")]
+    C -->|"Marcar como procesado"| P
+    U["Auditor"] --> F["Panel de eventos"]
+    F -->|"Estado y versión"| P
+    F -->|"Consultar desglose"| D[("Redis · 60 s")]
+    F -->|"Sin caché o sin conexión"| R
+```
+
+### Publicación
+
+La [tabla de auditoría](../src/main/resources/schema.sql) también funciona como bandeja de salida transaccional. Cada fila nueva o anterior a la fase 3 queda pendiente mientras `projected_at` sea nulo. La API no necesita publicar en Kafka para guardar una decisión. El cierre de sesión de Keycloak sigue siendo una operación externa que se registra después de recibir confirmación.
+
+El [publicador](../src/main/java/pe/secureflow/AuditStream.java) consulta hasta 32 filas disponibles, con 750 ms entre ejecuciones. [AuditOutbox](../src/main/java/pe/secureflow/AuditOutbox.java) reserva cada fila con una actualización condicional durante 10 segundos, sin mantener un bloqueo de PostgreSQL mientras espera a Kafka. Tras una confirmación de publicación, `published_at` registra el instante y se pospone una posible nueva entrega por 120 segundos. Si el consumidor aún no ha terminado al vencer ese plazo, la fila vuelve a quedar disponible.
+
+El mensaje usa la sede como clave y el ID decimal del evento como valor en el tema `secureflow.audit.v1`. Los usuarios, motivos de solicitud, credenciales y tokens quedan fuera de Kafka. La versión pertenece al nombre del tema. El consumidor descarta identificadores no válidos y no aplica un ID de una sede distinta.
+
+### Entregas repetidas
+
+El [consumidor](../src/main/java/pe/secureflow/AuditProjection.java) busca la acción original en PostgreSQL. El primer procesamiento marca la fila y suma uno al contador de sede y acción dentro de la misma transacción. Una excepción revierte ambos cambios. La confirmación del registro en Kafka ocurre después del retorno del consumidor.
+
+Si el proceso se detiene entre la escritura y la confirmación, el mensaje puede llegar otra vez. La condición `projected_at IS NULL` impide volver a sumar. La recepción repetida incrementa `duplicates`. Este diseño admite entregas repetidas y protege el contador de negocio. Los errores persistentes de procesamiento requieren intervención porque los reintentos de base de datos pueden detener el avance de una partición.
+
+### Lectura del panel
+
+El [controlador de eventos](../src/main/java/pe/secureflow/EventDashboard.java) verifica el perfil de auditor y obtiene la sede desde el JWT. Con una lectura consistente de PostgreSQL calcula el total histórico, las filas procesadas, las filas con más de un intento y el número de repeticiones descartadas. El panel calcula los pendientes como la diferencia entre el total y las procesadas.
+
+El desglose por tipo se guarda durante 60 segundos con una clave de la forma `secureflow:v1:totals:piura:11`. El último componente es el número de filas procesadas. Al añadir una se usa otra clave. Esto presupone un historial creciente. Si se restaura la base o se reconstruyen los totales en una operación administrativa, hay que invalidar las claves existentes o dejar que caduquen.
+
+| Fuente mostrada | Comportamiento |
+| --- | --- |
+| Redis | El desglose de esa sede y versión estaba disponible, se pudo interpretar y la suma coincidía |
+| PostgreSQL | Se leyó la tabla de contadores y se actualizó la caché |
+| PostgreSQL · Redis sin conexión | La caché falló y se usó la tabla de contadores |
+
+Los permisos, las sesiones y las alertas de cinco minutos se siguen consultando por sus rutas originales. La caché almacena únicamente el desglose del panel de eventos. La ruta de salud del servicio permite que la API siga disponible durante fallos de Kafka o Redis. Para comprobar la entrega hay que observar el consumo y los pendientes.
+
 ## Contrato HTTP
 
 | Método y ruta | Quién puede usarla | Resultado |
@@ -103,9 +147,12 @@ La importación de inicio conserva los dominios que ya existen. Para mantener la
 | `GET /api/security/sessions` | Todos los perfiles | Sesiones de la cuenta autenticada |
 | `DELETE /api/security/sessions/{id}` | Titular | 204 al cerrar otra sesión, 409 para la actual y 404 si no pertenece a la lista |
 | `GET /api/security/summary` | Auditor | Indicadores y alertas de su sede |
+| `GET /api/security/events` | Auditor | Estado histórico, contadores y origen del desglose de la sede |
 
 Los códigos de error distinguen datos inválidos (400), ausencia de autenticación (401), falta de permiso (403), solicitud inexistente o fuera del ámbito del supervisor (404) y conflicto de estado (409).
 
 ## Límites del laboratorio
+
+Compose usa un único broker de Kafka en modo KRaft, un grupo de consumo y una caché Redis sin persistencia. Ambos servicios se comunican dentro de la red de Compose, sin puertos publicados, autenticación ni TLS. La demostración comprueba interrupciones transitorias, sin simular la pérdida permanente de PostgreSQL, el fallo de un clúster replicado ni cargas de producción. El conteo del historial por sede y la publicación secuencial son puntos que deben medirse antes de escalar.
 
 La demo utiliza HTTP en la interfaz local, Keycloak en modo de desarrollo, una sola aplicación y un esquema de datos compartido. Los eventos pueden modificarse desde una cuenta con privilegios en la base. Para operar con información real quedan pendientes TLS, gestión externa de secretos, un almacén de identidad para producción, mínimo privilegio en PostgreSQL, auditoría resistente a modificaciones, notificaciones externas, retención y recuperación probada.

@@ -4,7 +4,17 @@
 
 **Acceso temporal a un informe de conciliaciones bancarias.** Un analista justifica la lectura, un supervisor de su sede decide y un auditor puede reconstruir lo ocurrido. El permiso dura 15, 30 o 60 minutos. Al revocarlo, la siguiente consulta queda bloqueada incluso con la sesión del analista abierta.
 
-[Arquitectura y reglas](docs/arquitectura.md) · [Pruebas y cobertura](docs/pruebas.md) · [Sesiones](docs/img/sesiones.png) · [Auditoría](docs/img/auditoria.png) · [Vista móvil](docs/img/seguridad-movil.png)
+[Arquitectura y reglas](docs/arquitectura.md) · [Pruebas y cobertura](docs/pruebas.md) · [Sesiones](docs/img/sesiones.png) · [Auditoría](docs/img/auditoria.png) · [Vista móvil](docs/img/eventos-movil.png)
+
+## Fase 3 · Auditoría con Kafka y Redis
+
+Cuando el acceso a un informe se deniega, el intento se guarda en PostgreSQL. Kafka distribuye el evento para que un consumidor actualice los contadores de la sede. Redis conserva el desglose por tipo durante un máximo de 60 segundos. El auditor puede ver cuánto se procesó y cuánto falta en **Eventos**.
+
+![Flujo de eventos de Piura con 11 procesados y un duplicado descartado](docs/img/recuperacion.png)
+
+En la [prueba de interrupción y recuperación](docs/pruebas.md#prueba-de-interrupción-y-recuperación), Kafka y Redis dejaron de responder al mismo tiempo. La API bloqueó una lectura sin permiso, PostgreSQL conservó el intento y el panel mostró un evento pendiente. Tras reanudar los servicios, el total llegó a 11. Una segunda entrega del mismo evento mantuvo el total en 11.
+
+**[Verificación en GitHub Actions](https://github.com/GianSandoval5/secureflow-architect/actions/runs/53007697325)** · 48 pruebas Java · 96,43 % de cobertura local de líneas Java · Flujos de identidad y recuperación en Chromium
 
 ## Fase 2 · Sesiones y alertas
 
@@ -12,13 +22,23 @@ Cada usuario puede revisar sus sesiones activas y cerrar otra desde **Mis sesion
 
 ![Panel de seguridad de Piura con tres bloqueos, una lectura permitida y un cierre remoto](docs/img/seguridad.png)
 
-**[Verificación en GitHub Actions](https://github.com/GianSandoval5/secureflow-architect/actions/runs/53003123698)** · 3 trabajos aprobados · 34 pruebas Java · 96,70 % de cobertura de líneas Java en local · Recorrido completo con Chromium y Keycloak
-
 ## Probar el caso en tu computadora
 
 Necesitas Git, Python 3 y Docker con Compose v2. Deja libres los puertos 8080 y 8180. La aplicación y las cuentas de ejemplo están pensadas para un laboratorio local con datos ficticios.
 
-### Si ya ejecutaste la fase 1
+### Actualizar desde la fase 2
+
+**Terminal nueva, en la raíz de tu clon**. Usa el nombre del proyecto de Compose que ya tiene tus datos. Si iniciaste la fase 2 con `-p secureflow-v2`, conserva ese parámetro en los dos comandos de Compose.
+
+```sh
+git pull --ff-only
+docker compose up -d --build
+docker compose ps
+```
+
+Al iniciar, la aplicación incorpora los campos de entrega y procesa también la auditoría anterior. Los eventos antiguos pueden aparecer como pendientes durante la primera carga. No se requiere reiniciar la configuración de Keycloak. Continúa con el [inicio de sesión](#iniciar-sesión).
+
+### Si aún tienes la fase 1
 
 El dominio anterior de Keycloak no tiene los permisos de cuenta de esta versión. La importación de inicio conserva los dominios existentes. Para probar la actualización sin borrar los datos anteriores, usa otro proyecto de Compose. Esto crea cuentas y una base de datos independientes.
 
@@ -78,6 +98,10 @@ Para cambiar de cuenta en un solo perfil usa **Cerrar sesión**. Las pestañas d
 
 ![Gestión de dos sesiones de la misma cuenta](docs/img/sesiones.png)
 
+### Comprobar los contadores
+
+Entra como **carla** y abre **Eventos**. Compara **Registrados** con **Procesados**. La diferencia es la cantidad pendiente. Pulsa **Actualizar** una segunda vez para revisar la caché. La etiqueta indica si el desglose se leyó de Redis o PostgreSQL. El panel **Seguridad** sigue calculando los bloqueos y las alertas directamente en PostgreSQL.
+
 ## Componentes
 
 | Componente | Implementación |
@@ -86,6 +110,8 @@ Para cambiar de cuenta en un solo perfil usa **Cerrar sesión**. Las pestañas d
 | Identidad | Keycloak 26.8.4, OpenID Connect, código de autorización con PKCE y segundo factor TOTP para Bruno |
 | Autorización | Java 21 y Spring Security. Rol, sede, titular, estado y vigencia del permiso |
 | Datos | PostgreSQL 16, Spring JDBC y transacciones para las decisiones y sus eventos |
+| Eventos | Apache Kafka 3.9.1 en modo KRaft, Spring Kafka, reintentos e idempotencia en PostgreSQL |
+| Caché | Redis 7.4, claves por sede y versión, consulta alternativa en PostgreSQL |
 | Calidad | JUnit, MockMvc, JaCoCo, Playwright, Docker Compose y GitHub Actions |
 
 ### Detener y volver a iniciar
@@ -103,7 +129,7 @@ Los volúmenes conservan las cuentas, el segundo factor, los permisos y el histo
 
 La demo permite probar autenticación, autorización temporal y auditoría. Keycloak se ejecuta en modo de desarrollo con almacenamiento local. El informe contiene datos sintéticos. No expongas esta instalación a Internet ni uses credenciales reales.
 
-La alerta es una regla temporal sobre lecturas del informe. No analiza contraseñas fallidas, ubicaciones ni fraude. La fase 3 prevista incorpora Kafka y Redis. Vault, observabilidad y despliegue en Azure quedan para fases posteriores.
+La alerta es una regla temporal sobre lecturas del informe. No analiza contraseñas fallidas, ubicaciones ni fraude. El laboratorio utiliza un único broker y una instancia de Redis sin exponer puertos al equipo anfitrión. Quedan para fases posteriores Vault, observabilidad, DevSecOps y el despliegue en Azure.
 
 **Gian Sandoval** · Software Architect
 
