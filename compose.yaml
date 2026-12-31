@@ -1,0 +1,46 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: secureflow
+      POSTGRES_DB: secureflow
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Ejecuta python3 scripts/setup.py}
+    volumes:
+      - ledger:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U secureflow"]
+      interval: 3s
+      timeout: 3s
+      retries: 30
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.8.4
+    command: ["start-dev", "--hostname=http://localhost:8180", "--import-realm"]
+    environment:
+      KC_BOOTSTRAP_ADMIN_USERNAME: localadmin
+      KC_BOOTSTRAP_ADMIN_PASSWORD: ${KC_BOOTSTRAP_ADMIN_PASSWORD:?Ejecuta python3 scripts/setup.py}
+      SF_ANA_PASSWORD: ${SF_ANA_PASSWORD:?Falta la clave de Ana}
+      SF_BRUNO_PASSWORD: ${SF_BRUNO_PASSWORD:?Falta la clave de Bruno}
+      SF_CARLA_PASSWORD: ${SF_CARLA_PASSWORD:?Falta la clave de Carla}
+      SF_DIEGO_PASSWORD: ${SF_DIEGO_PASSWORD:?Falta la clave de Diego}
+    ports:
+      - "127.0.0.1:8180:8080"
+    volumes:
+      - identity:/opt/keycloak/data
+      - ./infra/keycloak:/opt/keycloak/data/import:ro
+  app:
+    build: .
+    depends_on:
+      postgres:
+        condition: service_healthy
+      keycloak:
+        condition: service_started
+    ports:
+      - "127.0.0.1:8080:8080"
+    environment:
+      DB_URL: jdbc:postgresql://postgres:5432/secureflow
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Ejecuta python3 scripts/setup.py}
+      KEYCLOAK_INTERNAL: http://keycloak:8080
+
+volumes:
+  ledger:
+  identity:

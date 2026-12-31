@@ -1,0 +1,180 @@
+{
+  "realm": "secureflow",
+  "displayName": "SecureFlow",
+  "enabled": true,
+  "sslRequired": "external",
+  "registrationAllowed": false,
+  "resetPasswordAllowed": false,
+  "bruteForceProtected": true,
+  "accessTokenLifespan": 180,
+  "ssoSessionIdleTimeout": 900,
+  "eventsEnabled": true,
+  "eventsExpiration": 86400,
+  "internationalizationEnabled": true,
+  "supportedLocales": [
+    "es",
+    "en"
+  ],
+  "defaultLocale": "es",
+  "roles": {
+    "realm": [
+      {
+        "name": "sf-analyst"
+      },
+      {
+        "name": "sf-reviewer"
+      },
+      {
+        "name": "sf-auditor"
+      },
+      {
+        "name": "sf-piura"
+      },
+      {
+        "name": "sf-lima"
+      }
+    ]
+  },
+  "clients": [
+    {
+      "clientId": "secureflow-web",
+      "name": "SecureFlow",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "publicClient": true,
+      "standardFlowEnabled": true,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": false,
+      "fullScopeAllowed": false,
+      "redirectUris": [
+        "http://localhost:8080/"
+      ],
+      "webOrigins": [
+        "http://localhost:8080"
+      ],
+      "attributes": {
+        "pkce.code.challenge.method": "S256",
+        "post.logout.redirect.uris": "http://localhost:8080/"
+      },
+      "protocolMappers": [
+        {
+          "name": "secureflow-audience",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "config": {
+            "included.custom.audience": "secureflow-api",
+            "access.token.claim": "true"
+          }
+        },
+        {
+          "name": "secureflow-roles",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-usermodel-realm-role-mapper",
+          "config": {
+            "multivalued": "true",
+            "claim.name": "roles",
+            "jsonType.label": "String",
+            "access.token.claim": "true"
+          }
+        }
+      ]
+    }
+  ],
+  "users": [
+    {
+      "username": "ana",
+      "firstName": "Ana",
+      "lastName": "Ríos",
+      "email": "ana@example.invalid",
+      "enabled": true,
+      "emailVerified": true,
+      "realmRoles": [
+        "sf-analyst",
+        "sf-piura"
+      ],
+      "credentials": [
+        {
+          "type": "password",
+          "temporary": false,
+          "value": "${SF_ANA_PASSWORD}"
+        }
+      ],
+      "requiredActions": []
+    },
+    {
+      "username": "bruno",
+      "firstName": "Bruno",
+      "lastName": "Vega",
+      "email": "bruno@example.invalid",
+      "enabled": true,
+      "emailVerified": true,
+      "realmRoles": [
+        "sf-reviewer",
+        "sf-piura"
+      ],
+      "credentials": [
+        {
+          "type": "password",
+          "temporary": false,
+          "value": "${SF_BRUNO_PASSWORD}"
+        }
+      ],
+      "requiredActions": [
+        "CONFIGURE_TOTP"
+      ]
+    },
+    {
+      "username": "carla",
+      "firstName": "Carla",
+      "lastName": "Díaz",
+      "email": "carla@example.invalid",
+      "enabled": true,
+      "emailVerified": true,
+      "realmRoles": [
+        "sf-auditor",
+        "sf-piura"
+      ],
+      "credentials": [
+        {
+          "type": "password",
+          "temporary": false,
+          "value": "${SF_CARLA_PASSWORD}"
+        }
+      ],
+      "requiredActions": []
+    },
+    {
+      "username": "diego",
+      "firstName": "Diego",
+      "lastName": "Luna",
+      "email": "diego@example.invalid",
+      "enabled": true,
+      "emailVerified": true,
+      "realmRoles": [
+        "sf-analyst",
+        "sf-lima"
+      ],
+      "credentials": [
+        {
+          "type": "password",
+          "temporary": false,
+          "value": "${SF_DIEGO_PASSWORD}"
+        }
+      ],
+      "requiredActions": []
+    }
+  ],
+  "scopeMappings": [
+    {
+      "client": "secureflow-web",
+      "roles": [
+        "sf-analyst",
+        "sf-reviewer",
+        "sf-auditor",
+        "sf-piura",
+        "sf-lima"
+      ]
+    }
+  ]
+}

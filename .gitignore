@@ -19,3 +19,5 @@ out/
 .venv/
 __pycache__/
 test-results/
+
+.attach_pid*

@@ -1,0 +1,178 @@
+package pe.secureflow;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import java.time.Clock;
+import java.time.Instant;
+import java.util.List;
+import java.util.concurrent.Executors;
+import java.util.stream.Stream;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.security.oauth2.jwt.Jwt;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.request.RequestPostProcessor;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.when;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
+
+@SpringBootTest(properties = {
+    "spring.datasource.url=jdbc:h2:mem:access;MODE=PostgreSQL;DB_CLOSE_DELAY=-1",
+    "spring.datasource.username=sa","spring.datasource.password="
+})
+@AutoConfigureMockMvc
+class AccessTests {
+    @Autowired MockMvc mvc;
+    @Autowired JdbcTemplate db;
+    @Autowired ObjectMapper json;
+    @MockitoBean Clock clock;
+
+    private static final Instant NOW = Instant.parse("2026-05-09T13:00:00Z");
+    private static final String REQUEST = "/api/requests";
+    private static final String REPORT = "/api/reconciliation";
+    private static final String AUDIT = "/api/audit";
+    private static final String FORM = "{\"purpose\":\"Revisión de cierre\",\"minutes\":15}";
+
+    private static Jwt.Builder claims(Jwt.Builder jwt, String sub, String... roles) {
+        return jwt.subject(sub).claim("preferred_username", sub).claim("roles", List.of(roles))
+            .claim("azp", "secureflow-web").expiresAt(Instant.now().plusSeconds(180));
+    }
+
+    private static RequestPostProcessor user(String sub, String... roles) {
+        return jwt().jwt(j -> claims(j, sub, roles));
+    }
+
+    final RequestPostProcessor ana = user("ana", "sf-analyst", "sf-piura");
+    final RequestPostProcessor bruno = user("bruno", "sf-reviewer", "sf-piura");
+    final RequestPostProcessor carla = user("carla", "sf-auditor", "sf-piura");
+    final RequestPostProcessor diego = user("diego", "sf-analyst", "sf-lima");
+
+    @BeforeEach void reset() {
+        db.update("DELETE FROM audit_event");
+        db.update("DELETE FROM access_request");
+        when(clock.instant()).thenReturn(NOW);
+    }
+
+    private long create() throws Exception {
+        var response = mvc.perform(post(REQUEST).with(ana).contentType("application/json").content(FORM))
+            .andExpect(status().isCreated()).andReturn().getResponse();
+        return json.readTree(response.getContentAsByteArray()).get("id").longValue();
+    }
+
+    private String decide(long id, String action) {
+        return REQUEST + "/" + id + "/" + action;
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"/api/me", REQUEST, AUDIT, REPORT})
+    void anonymousRejected(String path) throws Exception {
+        mvc.perform(get(path)).andExpect(status().isUnauthorized());
+    }
+
+    @Test void missingOrAmbiguousRoleOrSiteRejected() throws Exception {
+        for (var principal : List.of(user("ana","sf-analyst"), user("ana","sf-piura"),
+                user("ana","sf-piura","sf-lima","sf-analyst"),
+                user("ana","sf-piura","sf-reviewer","sf-analyst"))) {
+            mvc.perform(get("/api/me").with(principal)).andExpect(status().isForbidden());
+        }
+    }
+
+    @Test void wrongClientRejected() throws Exception {
+        mvc.perform(get("/api/me").with(jwt().jwt(j -> claims(j, "ana","sf-analyst","sf-piura")
+            .claim("azp","other-client")))).andExpect(status().isForbidden());
+    }
+
+    @Test void rolesAreSeparated() throws Exception {
+        long id = create();
+        for (var principal : List.of(bruno,carla)) {
+            mvc.perform(post(REQUEST).with(principal).contentType("application/json").content(FORM))
+                .andExpect(status().isForbidden());
+            mvc.perform(get(REPORT).with(principal)).andExpect(status().isForbidden());
+        }
+        for (var principal : List.of(ana,carla)) {
+            mvc.perform(post(decide(id,"APPROVE")).with(principal)).andExpect(status().isForbidden());
+        }
+        for (var principal : List.of(ana,bruno)) {
+            mvc.perform(get(AUDIT).with(principal)).andExpect(status().isForbidden());
+        }
+    }
+
+    @Test void filteredListsAndDecisions() throws Exception {
+        long id = create();
+        for (var principal : List.of(diego,user("otra","sf-analyst","sf-piura"))) {
+            mvc.perform(get(REQUEST).with(principal)).andExpect(jsonPath("$.length()").value(0));
+        }
+        for (var principal : List.of(user("ana","sf-reviewer","sf-piura"),user("luz","sf-reviewer","sf-lima"))) {
+            mvc.perform(post(decide(id,"APPROVE")).with(principal)).andExpect(status().isNotFound());
+        }
+        mvc.perform(get(AUDIT).with(user("lucia","sf-auditor","sf-lima")))
+            .andExpect(jsonPath("$.length()").value(0));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings={"{}", "{\"purpose\":\"         \",\"minutes\":15}",
+        "{\"purpose\":\"Validar el cierre\",\"minutes\":16}",
+        "{\"purpose\":\"Validar el cierre\",\"minutes\":30,\"site\":\"lima\"}"})
+    void invalidForm(String input) throws Exception {
+        mvc.perform(post(REQUEST).with(ana).contentType("application/json").content(input))
+            .andExpect(status().isBadRequest());
+    }
+
+    @Test void onlyOneOpenRequest() throws Exception {
+        long id = create();
+        mvc.perform(post(REQUEST).with(ana).contentType("application/json").content(FORM))
+            .andExpect(status().isConflict());
+        mvc.perform(post(decide(id,"DENY")).with(bruno)).andExpect(status().isNoContent());
+        mvc.perform(post(decide(id,"APPROVE")).with(bruno)).andExpect(status().isConflict());
+        assertThat(create()).isGreaterThan(id);
+    }
+
+    @Test void expiresAtDeadlineAndCanRequestAgain() throws Exception {
+        long id = create();
+        mvc.perform(post(decide(id,"APPROVE")).with(bruno)).andExpect(status().isNoContent());
+        when(clock.instant()).thenReturn(NOW.plusSeconds(899));
+        mvc.perform(get(REPORT).with(ana)).andExpect(status().isOk());
+        when(clock.instant()).thenReturn(NOW.plusSeconds(900));
+        mvc.perform(get(REPORT).with(ana)).andExpect(status().isForbidden());
+        mvc.perform(get(REQUEST).with(ana)).andExpect(jsonPath("$[0].state").value("EXPIRED"));
+        mvc.perform(post(decide(id,"REVOKE")).with(bruno)).andExpect(status().isConflict());
+        assertThat(create()).isGreaterThan(id);
+    }
+
+    @Test void revocationAndAudit() throws Exception {
+        long id = create();
+        mvc.perform(get(REPORT).with(ana)).andExpect(status().isForbidden());
+        mvc.perform(post(decide(id,"APPROVE")).with(bruno)).andExpect(status().isNoContent());
+        mvc.perform(get(REPORT).with(ana)).andExpect(jsonPath("$.batch").value("SF-2048"));
+        mvc.perform(get(REPORT).with(diego)).andExpect(status().isForbidden());
+        mvc.perform(post(decide(id,"REVOKE")).with(bruno)).andExpect(status().isNoContent());
+        mvc.perform(get(REPORT).with(ana)).andExpect(status().isForbidden());
+        mvc.perform(get(AUDIT).with(carla)).andExpect(jsonPath("$.length()").value(6))
+            .andExpect(jsonPath("$[0].action").value("BLOCKED"))
+            .andExpect(jsonPath("$[1].action").value("REVOKED"))
+            .andExpect(jsonPath("$[2].action").value("ACCESSED"))
+            .andExpect(jsonPath("$[3].action").value("APPROVED"))
+            .andExpect(jsonPath("$[4].action").value("BLOCKED"))
+            .andExpect(jsonPath("$[5].action").value("REQUESTED"));
+    }
+
+    @Test void concurrentDecisionsHaveOneWinner() throws Exception {
+        long id = create();
+        try (var executor = Executors.newFixedThreadPool(2)) {
+            var calls = Stream.of("APPROVE","DENY").map(action -> executor.submit(() ->
+                mvc.perform(post(decide(id,action)).with(user("bruno","sf-reviewer","sf-piura")))
+                   .andReturn().getResponse().getStatus())).toList();
+            assertThat(List.of(calls.getFirst().get(), calls.getLast().get())).containsExactlyInAnyOrder(204,409);
+            assertThat(db.queryForObject("SELECT count(*) FROM audit_event",Integer.class)).isEqualTo(2);
+        }
+    }
+}

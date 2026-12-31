@@ -1,0 +1,107 @@
+@if(profile(); as me){
+<div class="shell">
+  <aside>
+    <strong class="brand"><i class="mark"></i> SecureFlow</strong>
+    <nav aria-label="Secciones">
+      <small>Espacio de trabajo</small>
+      <button [class.selected]="tab()==='requests'" (click)="show('requests')"><span>▤</span> Solicitudes</button>
+      @if(me.role==='auditor'){
+        <button [class.selected]="tab()==='audit'" (click)="show('audit')"><span>◎</span> Auditoría</button>
+      }
+      <button [class.selected]="tab()==='policy'" (click)="show('policy')"><span>◇</span> Políticas</button>
+    </nav>
+    <div class="account"><b>{{me.name[0].toUpperCase()}}</b>
+      <div><strong>{{me.name}}</strong><br>{{roles[me.role]}}</div>
+    </div>
+    <button class="exit" (click)="logout()" [disabled]="busy()">Cerrar sesión ↗</button>
+  </aside>
+  <main>
+    <header><span>Identidad y accesos <em>/</em> <b>Conciliaciones</b></span>
+      <span class="location">Sede {{me.site}}</span></header>
+    <div class="content">
+      <div class="title"><div><small>Control de acceso temporal</small>
+      <h1>{{tab()==='audit'?'Auditoría de actividad':tab()==='policy'?'Políticas de acceso':me.role==='analyst'?'Mis solicitudes':'Solicitudes de acceso'}}</h1></div>
+      <button class="secondary" [disabled]="busy()" (click)="run()">↻ Actualizar</button></div>
+      @if(error()){<p role="alert">{{error()}}</p>}
+      @if(message()){<p role="status">{{message()}}</p>}
+      @if(tab()==='policy'){
+        <section class="policy">
+          <h2>Informe de conciliaciones</h2>
+          <p>El analista solicita lectura por 15, 30 o 60 minutos. Puede tener una solicitud abierta a la vez.</p>
+          <p>Un supervisor de la misma sede aprueba, rechaza o revoca. El plazo comienza al aprobar.</p>
+          <p>El auditor consulta las últimas 100 solicitudes y los últimos 100 eventos de su sede.</p>
+          <p>Cada lectura requiere un permiso vigente. Una revocación bloquea la siguiente lectura.</p>
+        </section>
+      } @else {
+        <div class="stats">
+          <section><i></i>Pendientes<strong>{{count('PENDING')}}</strong></section>
+          <section><i></i>Vigentes<strong>{{count('APPROVED')}}</strong></section>
+          <section><i></i>Cerradas<strong>{{entries().length-count('APPROVED')-count('PENDING')}}</strong></section>
+        </div>
+        @if(tab()==='audit'){
+          <section><div class="bar"><h2>Registro de eventos</h2><small>Hora de Lima</small></div>
+          @for(ev of events();track ev.id){
+            <div class="row"><span class="dot" [attr.data-kind]="ev.action"></span>
+              <div class="grow"><b>{{labels[ev.action]}}</b><p>{{ev.actor}} @if(ev.requestId){ · Solicitud #{{ev.requestId}}}</p></div>
+              <time>{{date(ev.time)}}</time>
+            </div>
+          } @empty {<p class="empty">Aún no hay eventos en esta sede.</p>}
+          </section>
+        } @else {
+          @if(me.role==='analyst'){
+            @if(!count('PENDING')&&!count('APPROVED')){
+              <section class="form"><h2>Solicitar lectura de conciliaciones</h2>
+                <form #form (submit)="create($event, form)">
+                  <label>Motivo<input name="purpose" placeholder="Ej. Revisar el cierre de caja" required minlength="8" maxlength="160"></label>
+                  <label>Duración<select name="minutes"><option value="15">15 min</option><option value="30">30 min</option><option value="60">60 min</option></select></label>
+                  <button [disabled]="busy()">Solicitar acceso</button>
+                </form>
+              </section>
+            }
+            <section class="report"><div class="grow"><small>Recurso protegido</small><h2>Informe de conciliaciones</h2>
+              @if(report();as r){<p>Lote {{r.batch}} · {{r.matches}} coincidencias · {{r.differences}} diferencias</p>}
+              @else {<p>Solo lectura · Datos ficticios</p>}</div>
+              <button [disabled]="busy()" (click)="read()">Abrir informe ↗</button>
+            </section>
+          }
+          <section><div class="bar"><h2>Últimas solicitudes</h2>
+            <select aria-label="Filtrar por estado" #state (change)="filter.set(state.value)" [value]="filter()">
+              <option value="ALL">Todos los estados</option>
+              @for(key of ['PENDING','APPROVED','DENIED','REVOKED','EXPIRED'];track key){
+                <option [value]="key">{{labels[key]}}</option>
+              }
+            </select></div>
+            @for(row of rows();track row.id){
+              <div class="row">
+                <div class="grow"><small>#{{row.id}} · {{row.owner}} · {{row.minutes}} min</small>
+                  <h3>{{row.purpose}}</h3><time>{{date(row.created)}} @if(row.expires && row.state==='APPROVED'){ · Vence {{date(row.expires)}}}</time>
+                </div>
+                <span class="tag" [attr.data-kind]="row.state">{{labels[row.state]}}</span>
+                @if(me.role==='reviewer'){
+                  @if(row.state==='PENDING'){
+                    <button class="secondary" [disabled]="busy()" (click)="decide(row.id,'DENY')">Rechazar</button>
+                    <button [disabled]="busy()" (click)="decide(row.id,'APPROVE')">Aprobar</button>
+                  } @else if(row.state==='APPROVED'){
+                    <button class="secondary" [disabled]="busy()" (click)="decide(row.id,'REVOKE')">Revocar</button>
+                  }
+                }
+              </div>
+            } @empty {<p class="empty">No hay solicitudes para mostrar.</p>}
+          </section>
+        }
+        <footer>Hasta 100 solicitudes recientes · Hora de Lima · Datos de demostración</footer>
+      }
+    </div>
+  </main>
+</div>
+} @else {
+  <div class="welcome">
+    <div><strong class="brand"><i class="mark"></i> SecureFlow</strong>
+      <small>Identidad y accesos</small>
+      <h1>Acceso temporal a conciliaciones</h1>
+      <p>Solicita permisos, revisa solicitudes y consulta el historial de tu sede.</p>
+      @if(error()){<p role="alert">{{error()}}</p>}
+      <button [disabled]="busy()" (click)="login()">Ingresar con Keycloak →</button>
+    </div>
+  </div>
+}
