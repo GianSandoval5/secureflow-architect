@@ -2,9 +2,36 @@
 
 [Inicio](../README.md) · [Arquitectura](arquitectura.md) · [Flujo de integración](../.github/workflows/ci.yml)
 
-**31 de diciembre de 2026** · [Código acd89fc](https://github.com/GianSandoval5/secureflow-architect/tree/acd89fc421b758c43a445cd7f1c8b52c7cd99d0e) · [GitHub Actions](https://github.com/GianSandoval5/secureflow-architect/actions/runs/53007697325)
+## Verificación de la fase 4
+
+**31 de diciembre de 2026** · [Código ad83a10](https://github.com/GianSandoval5/secureflow-architect/tree/ad83a101652b7eb21984797ae12d6eb7a58e4205) · [GitHub Actions](https://github.com/GianSandoval5/secureflow-architect/actions/runs/53035302371)
+
+| Comprobación | Resultado | Evidencia |
+| --- | --- | --- |
+| Java 21 | 59 pruebas aprobadas, sin fallos ni omisiones. 10 de Vault, 38 de acceso y 11 de sesiones | [JUnit y MockMvc](https://github.com/GianSandoval5/secureflow-architect/actions/runs/53035302371/job/164221361053) |
+| JaCoCo local | 329 de 342 líneas (96,20 %) y 109 de 127 ramas (85,83 %). Mínimo exigido de líneas del 85 % | [Reportes de CI](https://github.com/GianSandoval5/secureflow-architect/actions/runs/53035302371/artifacts/18359251623) |
+| Web | Angular compilado y cero vulnerabilidades informadas por npm audit en esta ejecución | [Registro web](https://github.com/GianSandoval5/secureflow-architect/actions/runs/53035302371/job/164221360793) |
+| Docker Compose y Chromium | Política de Vault, privilegios SQL, interrupción y recuperación, TOTP, permisos por sede, Kafka y Redis | [Registro de integración](https://github.com/GianSandoval5/secureflow-architect/actions/runs/53035302371/job/164221361245) · [Capturas](https://github.com/GianSandoval5/secureflow-architect/actions/runs/53035302371/artifacts/18358738786) |
+
+### Rotación durante una sesión
+
+1. [La prueba de la política](../infra/vault/check.sh) leyó la cuenta permitida. Reutilizar el token, consultar la configuración y solicitar una rotación con la identidad de la API devolvieron **403**. [La comprobación de PostgreSQL](../infra/vault/check.sql) verificó la separación de privilegios.
+2. Con Carla en **Seguridad**, se pausó Vault. La última comprobación quedó pendiente y se conservaron los tres bloqueos, una lectura permitida y un cierre remoto de Piura.
+3. Al reanudar Vault, el administrador solicitó la rotación. El contador pasó de 0 a 1. En la misma sesión se consultaron los diez eventos y después se registró otro bloqueo mientras Kafka y Redis estaban en pausa. Al recuperarlos, el total llegó a 11 y permaneció en 11 tras reenviar un evento.
+
+![Panel local con verificación pendiente durante la pausa de Vault](img/vault-pausa.png)
+
+[Panel tras la rotación](img/seguridad.png) · [Vista móvil](img/seguridad-movil.png) · [Guion de interrupciones](../scripts/resilience.py)
+
+### Pruebas locales adicionales
+
+En una base desechable con autenticación SCRAM se cargaron 120 eventos y una solicitud pendiente con el esquema de la fase 3. Se ejecutó dos veces la migración de permisos. La cuenta de la API pudo consultar los 120 eventos y la solicitud. Con el periodo de rotación reducido a diez segundos para esta prueba, PostgreSQL rechazó una conexión nueva con la clave anterior y aceptó la nueva. Tras reiniciar Vault volvió a cambiar la clave y se conservaron los 120 eventos. El intervalo predeterminado del laboratorio es de 24 horas.
+
+Las [pruebas de Java](../src/test/java/pe/secureflow/VaultTests.java) usan un servidor HTTP de prueba y H2 para reproducir respuestas incompletas, claves incorrectas, rechazo al arrancar y conexiones ocupadas durante un cambio. [Las de autorización](../src/test/java/pe/secureflow/AccessTests.java) verifican que la ruta de estado devuelve 401 sin sesión y 403 para el analista y el supervisor. El auditor recibe únicamente `healthy`, `lastCheck` y `rotations`.
 
 ## Verificación de la fase 3
+
+**31 de diciembre de 2026** · [Código acd89fc](https://github.com/GianSandoval5/secureflow-architect/tree/acd89fc421b758c43a445cd7f1c8b52c7cd99d0e) · [GitHub Actions](https://github.com/GianSandoval5/secureflow-architect/actions/runs/53007697325)
 
 | Prueba | Resultado | Evidencia |
 | --- | --- | --- |
@@ -130,9 +157,11 @@ proyecto="secureflow-test-$(date +%s)"
 docker compose -p "$proyecto" up -d --build
 curl -fsS --retry 45 --retry-all-errors --retry-delay 2 http://localhost:8080/actuator/health
 curl -fsS --retry 45 --retry-all-errors --retry-delay 2 http://localhost:8180/realms/secureflow >/dev/null
+docker compose -p "$proyecto" exec -T -e SF_DISPOSABLE=1 vault sh /bootstrap/check.sh
+docker compose -p "$proyecto" exec -T postgres psql -U secureflow -X -v ON_ERROR_STOP=1 < infra/vault/check.sql
 SF_DISPOSABLE=1 python scripts/browser.py
 ```
 
-El recorrido local normal comprueba que el panel llegue a diez eventos procesados y que Redis sirva el desglose. Las pausas y el reenvío automático se ejecutan en el trabajo de integración de GitHub Actions, dentro del proyecto desechable `secureflow-ci`.
+El recorrido local normal comprueba la política de Vault, los permisos de PostgreSQL y la verificación de la credencial en el panel. También comprueba que la auditoría llegue a diez eventos procesados y que Redis sirva el desglose. Las pausas y el reenvío automático se ejecutan en el trabajo de integración de GitHub Actions, dentro del proyecto desechable `secureflow-ci`.
 
 Las capturas aparecen en `test-results/`. Para eliminar solo los volúmenes de la prueba, en esa misma terminal comprueba que `echo "$proyecto"` muestre el nombre temporal y ejecuta `docker compose -p "$proyecto" down -v`. Las credenciales y las semillas TOTP no forman parte de las evidencias.

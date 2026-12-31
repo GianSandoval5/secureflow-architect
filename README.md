@@ -6,6 +6,18 @@
 
 [Arquitectura y reglas](docs/arquitectura.md) · [Pruebas y cobertura](docs/pruebas.md) · [Sesiones](docs/img/sesiones.png) · [Auditoría](docs/img/auditoria.png) · [Vista móvil](docs/img/eventos-movil.png)
 
+## Fase 4 · Rotación de credenciales con Vault
+
+¿Qué ocurre si cambia la contraseña de PostgreSQL en plena sesión? La API obtiene la nueva clave con AppRole, comprueba que puede conectarse y renueva las conexiones sin interrumpir las que están en uso. En **Seguridad**, Carla puede comprobar cuándo se verificó la credencial por última vez y cuántos cambios aplicó la API desde su arranque.
+
+![Panel del auditor después de aplicar una rotación mientras la API seguía en ejecución](docs/img/seguridad.png)
+
+En la [prueba de rotación](docs/pruebas.md#verificación-de-la-fase-4) pausamos Vault. El panel siguió consultando los datos de Piura y avisó del problema. Al reanudar Vault y cambiar la clave, el contador pasó de 0 a 1. La cuenta de la aplicación carece de permisos para iniciar ese cambio o leer la configuración de Vault.
+
+**[GitHub Actions](https://github.com/GianSandoval5/secureflow-architect/actions/runs/53035302371)** · 59 pruebas Java aprobadas · 96,20 % de cobertura local de líneas Java · Rotación en vivo verificada con Chromium
+
+[Probar la rotación](#probar-la-rotación-en-vivo) · [Cuentas y permisos](docs/arquitectura.md#credenciales-de-postgresql) · [Panel durante la pausa](docs/img/vault-pausa.png)
+
 ## Fase 3 · Auditoría con Kafka y Redis
 
 Cuando el acceso a un informe se deniega, el intento se guarda en PostgreSQL. Kafka distribuye el evento para que un consumidor actualice los contadores de la sede. Redis conserva el desglose por tipo durante un máximo de 60 segundos. El auditor puede ver cuánto se procesó y cuánto falta en **Eventos**.
@@ -26,17 +38,18 @@ Cada usuario puede revisar sus sesiones activas y cerrar otra desde **Mis sesion
 
 Necesitas Git, Python 3 y Docker con Compose v2. Deja libres los puertos 8080 y 8180. La aplicación y las cuentas de ejemplo están pensadas para un laboratorio local con datos ficticios.
 
-### Actualizar desde la fase 2
+### Actualizar desde las fases 2 o 3
 
-**Terminal nueva, en la raíz de tu clon**. Usa el nombre del proyecto de Compose que ya tiene tus datos. Si iniciaste la fase 2 con `-p secureflow-v2`, conserva ese parámetro en los dos comandos de Compose.
+**Terminal nueva, en la raíz de tu clon**. Usa el nombre del proyecto de Compose que ya tiene tus datos. Si iniciaste el entorno con `-p secureflow-v2`, conserva ese parámetro en los dos comandos de Compose.
 
 ```sh
 git pull --ff-only
+python3 scripts/setup.py
 docker compose up -d --build
 docker compose ps
 ```
 
-Al iniciar, la aplicación incorpora los campos de entrega y procesa también la auditoría anterior. Los eventos antiguos pueden aparecer como pendientes durante la primera carga. No se requiere reiniciar la configuración de Keycloak. Continúa con el [inicio de sesión](#iniciar-sesión).
+El script conserva `.env` y genera los archivos privados de `.secrets/` que falten. El servicio `schema` aplica los permisos y finaliza con código 0. Vault registra la cuenta de PostgreSQL y la API procesa también la auditoría anterior. Los eventos antiguos pueden aparecer como pendientes durante la primera carga. No se requiere reiniciar la configuración de Keycloak. Continúa con el [inicio de sesión](#iniciar-sesión).
 
 ### Si aún tienes la fase 1
 
@@ -70,7 +83,7 @@ docker compose ps
 
 Espera a que respondan [la API](http://localhost:8080/actuator/health) y [el dominio de Keycloak](http://localhost:8180/realms/secureflow). Abre **[SecureFlow en localhost](http://localhost:8080/)** y selecciona **Ingresar con Keycloak**. Utiliza `localhost` tal como aparece en el enlace para que coincida con la dirección de retorno registrada.
 
-El script genera claves aleatorias y conserva el archivo `.env` si ya existe. Ábrelo en privado para consultar las contraseñas. Los nombres de la primera columna son los usuarios de inicio de sesión.
+El script crea `.env` para las cuentas iniciales y `.secrets/` para el arranque de Vault. Conserva ambos en privado. Si `.env` ya existe, el script lo conserva. Ábrelo para consultar las contraseñas de los usuarios de demostración. Los nombres de la primera columna son los usuarios de inicio de sesión.
 
 | Usuario | Rol y sede | Clave en .env | Qué puede hacer |
 | --- | --- | --- | --- |
@@ -102,6 +115,19 @@ Para cambiar de cuenta en un solo perfil usa **Cerrar sesión**. Las pestañas d
 
 Entra como **carla** y abre **Eventos**. Compara **Registrados** con **Procesados**. La diferencia es la cantidad pendiente. Pulsa **Actualizar** una segunda vez para revisar la caché. La etiqueta indica si el desglose se leyó de Redis o PostgreSQL. El panel **Seguridad** sigue calculando los bloqueos y las alertas directamente en PostgreSQL.
 
+### Probar la rotación en vivo
+
+1. Entra como **carla** y abre **Seguridad**. Anota el número de rotaciones aplicadas.
+2. En una **terminal nueva, desde la raíz del proyecto**, ejecuta el comando administrativo del laboratorio. Conserva la opción `-p` si elegiste otro nombre de proyecto.
+
+   ```sh
+   docker compose exec -T vault sh /bootstrap/rotate.sh
+   ```
+
+3. Espera unos segundos y pulsa **Actualizar**. El contador debe aumentar en uno. Abre **Auditoría** para comprobar que puedes leer los eventos en la misma sesión.
+
+Vault también tiene programada una rotación cada 24 horas. La API revisa la credencial cada cinco segundos. El contador mide los cambios aplicados por esa instancia y vuelve a cero al reiniciar la API.
+
 ## Componentes
 
 | Componente | Implementación |
@@ -109,6 +135,7 @@ Entra como **carla** y abre **Eventos**. Compara **Registrados** con **Procesado
 | Interfaz | Angular 22, TypeScript y Keycloak JS. La aplicación compilada se sirve desde Spring Boot |
 | Identidad | Keycloak 26.8.4, OpenID Connect, código de autorización con PKCE y segundo factor TOTP para Bruno |
 | Autorización | Java 21 y Spring Security. Rol, sede, titular, estado y vigencia del permiso |
+| Secretos | HashiCorp Vault 2.2.3, AppRole, motor de bases de datos y renovación de conexiones con HikariCP |
 | Datos | PostgreSQL 16, Spring JDBC y transacciones para las decisiones y sus eventos |
 | Eventos | Apache Kafka 3.9.1 en modo KRaft, Spring Kafka, reintentos e idempotencia en PostgreSQL |
 | Caché | Redis 7.4, claves por sede y versión, consulta alternativa en PostgreSQL |
@@ -127,9 +154,9 @@ Los volúmenes conservan las cuentas, el segundo factor, los permisos y el histo
 
 ## Alcance de la demo
 
-La demo permite probar autenticación, autorización temporal y auditoría. Keycloak se ejecuta en modo de desarrollo con almacenamiento local. El informe contiene datos sintéticos. No expongas esta instalación a Internet ni uses credenciales reales.
+La demo permite probar autenticación, autorización temporal, auditoría y rotación de la cuenta de PostgreSQL de la API. Keycloak usa almacenamiento local. Vault se ejecuta en modo de desarrollo, en memoria y por HTTP, sin publicar el puerto 8200 al anfitrión. En cada arranque de Vault se genera una nueva identidad AppRole y se cambia la clave de la aplicación. El informe contiene datos sintéticos. No expongas esta instalación a Internet ni uses credenciales reales.
 
-La alerta es una regla temporal sobre lecturas del informe. No analiza contraseñas fallidas, ubicaciones ni fraude. El laboratorio utiliza un único broker y una instancia de Redis sin exponer puertos al equipo anfitrión. Quedan para fases posteriores Vault, observabilidad, DevSecOps y el despliegue en Azure.
+La alerta es una regla temporal sobre lecturas del informe. No analiza contraseñas fallidas, ubicaciones ni fraude. El laboratorio utiliza un único broker y una instancia de Redis sin exponer puertos al equipo anfitrión. Quedan para fases posteriores la observabilidad, DevSecOps y el despliegue en Azure.
 
 **Gian Sandoval** · Software Architect
 

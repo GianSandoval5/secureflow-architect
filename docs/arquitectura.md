@@ -89,6 +89,45 @@ La importación de inicio conserva los dominios que ya existen. Para mantener la
 3. Reconstruir el servicio desde la raíz del repositorio con `docker compose up -d --build`. Cerrar las sesiones anteriores e ingresar de nuevo para obtener un token con los cambios.
 4. Verificar que **Mis sesiones** muestre la sesión actual. Si se prefiere probar desde cero, el [README](../README.md) explica cómo crear un proyecto de Compose independiente.
 
+## Credenciales de PostgreSQL
+
+El servicio `schema` ejecuta [el esquema](../src/main/resources/schema.sql) y [los permisos](../infra/vault/roles.sql) en una transacción antes del arranque de Vault. La API ya no ejecuta migraciones. Su contenedor recibe la dirección de PostgreSQL, la dirección de Vault y un volumen de solo lectura con la identidad AppRole.
+
+| Identidad | Alcance |
+| --- | --- |
+| `secureflow` | Cuenta administrativa de PostgreSQL que inicializa y migra el esquema |
+| `sf_rotator` | Cuenta del motor de Vault. Puede ejecutar `public.rotate_runtime(text)`. La función fija el usuario de destino, restringe el esquema de búsqueda y escapa la contraseña como literal |
+| `sf_runtime` | Cuenta JDBC. Puede consultar e insertar registros y actualizar las columnas operativas. No puede borrar eventos ni modificar su actor, sede, hora o acción |
+| AppRole `secureflow` | [Política de lectura](../infra/vault/runtime.hcl) sobre `database/static-creds/secureflow`. Cada inicio emite un token con un uso y una vigencia inicial de 60 segundos |
+
+```mermaid
+sequenceDiagram
+    participant API as API Java
+    participant V as Vault
+    participant PG as PostgreSQL
+    V->>PG: Cambiar clave de sf_runtime
+    API->>V: Iniciar sesión con AppRole
+    V-->>API: Token de un uso
+    API->>V: Leer credencial de sf_runtime
+    V-->>API: Credencial actual
+    alt Cambió la clave
+        API->>PG: Abrir conexión de prueba
+        alt Conexión válida
+            API->>API: Renovar conexiones de HikariCP
+        else Conexión rechazada
+            API->>API: Conservar el grupo actual y reintentar
+        end
+    else Misma clave
+        API->>API: Registrar la última verificación
+    end
+```
+
+[El arranque](../infra/vault/start.sh) registra un rol estático con rotación cada 24 horas. La clave cambia también al registrar el rol tras cada reinicio de Vault. Se reemplaza el archivo de AppRole de manera atómica. [El cliente](../src/main/java/pe/secureflow/VaultClient.java) lo relee en cada ciclo. El identificador secreto de AppRole es reutilizable en esta demo y debe protegerse aunque cada token admita una sola lectura.
+
+[El gestor de conexiones](../src/main/java/pe/secureflow/VaultPool.java) requiere una credencial válida para iniciar la API. Al detectar una nueva, comprueba el acceso con una conexión independiente, cambia la contraseña del grupo y retira las conexiones ociosas. Las que están en uso se retiran al devolverlas. El contador mide cambios observados y aplicados por el proceso. Varias rotaciones entre sondeos pueden reflejarse como un único cambio.
+
+Si Vault deja de responder, la API conserva el grupo y reintenta cinco segundos después de terminar cada revisión. El panel del auditor indica el último resultado y la hora de la última verificación correcta. Si la clave cambia durante la interrupción, la apertura de conexiones nuevas puede fallar hasta recuperar la sincronización. El indicador corresponde a la instancia completa y los datos de auditoría se mantienen separados por sede.
+
 ## Entrega y procesamiento de eventos
 
 ```mermaid
@@ -147,6 +186,7 @@ Los permisos, las sesiones y las alertas de cinco minutos se siguen consultando 
 | `GET /api/security/sessions` | Todos los perfiles | Sesiones de la cuenta autenticada |
 | `DELETE /api/security/sessions/{id}` | Titular | 204 al cerrar otra sesión, 409 para la actual y 404 si no pertenece a la lista |
 | `GET /api/security/summary` | Auditor | Indicadores y alertas de su sede |
+| `GET /api/security/credentials` | Auditor | Estado de la última comprobación, última hora correcta y rotaciones aplicadas por la instancia |
 | `GET /api/security/events` | Auditor | Estado histórico, contadores y origen del desglose de la sede |
 
 Los códigos de error distinguen datos inválidos (400), ausencia de autenticación (401), falta de permiso (403), solicitud inexistente o fuera del ámbito del supervisor (404) y conflicto de estado (409).
@@ -155,4 +195,6 @@ Los códigos de error distinguen datos inválidos (400), ausencia de autenticaci
 
 Compose usa un único broker de Kafka en modo KRaft, un grupo de consumo y una caché Redis sin persistencia. Ambos servicios se comunican dentro de la red de Compose, sin puertos publicados, autenticación ni TLS. La demostración comprueba interrupciones transitorias, sin simular la pérdida permanente de PostgreSQL, el fallo de un clúster replicado ni cargas de producción. El conteo del historial por sede y la publicación secuencial son puntos que deben medirse antes de escalar.
 
-La demo utiliza HTTP en la interfaz local, Keycloak en modo de desarrollo, una sola aplicación y un esquema de datos compartido. Los eventos pueden modificarse desde una cuenta con privilegios en la base. Para operar con información real quedan pendientes TLS, gestión externa de secretos, un almacén de identidad para producción, mínimo privilegio en PostgreSQL, auditoría resistente a modificaciones, notificaciones externas, retención y recuperación probada.
+La demo utiliza HTTP en la interfaz local, Keycloak en modo de desarrollo, una sola aplicación y un esquema de datos compartido. Los eventos pueden modificarse desde una cuenta con privilegios en la base. Vault usa un servidor de desarrollo en memoria. La clave de arranque y la de `sf_rotator` se guardan en `.secrets/`. Las cuentas iniciales de PostgreSQL y Keycloak siguen en `.env`. Quien administra Docker o el equipo local tiene control de estos archivos y del volumen de AppRole. Evita compartirlos, copiar la salida de `docker compose config` o utilizar datos reales.
+
+Para operar con información real quedan pendientes TLS, Vault persistente con gestión externa de su arranque, identidad de carga de trabajo de corta duración, un almacén de identidad de producción, auditoría resistente a modificaciones, notificaciones, retención y recuperación probada.
