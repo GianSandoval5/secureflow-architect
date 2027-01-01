@@ -4,7 +4,27 @@
 
 **Acceso temporal a un informe de conciliaciones bancarias.** Un analista justifica la lectura, un supervisor de su sede decide y un auditor puede reconstruir lo ocurrido. El permiso dura 15, 30 o 60 minutos. Al revocarlo, la siguiente consulta queda bloqueada incluso con la sesión del analista abierta.
 
-[Arquitectura y reglas](docs/arquitectura.md) · [Pruebas y cobertura](docs/pruebas.md) · [Sesiones](docs/img/sesiones.png) · [Auditoría](docs/img/auditoria.png) · [Vista móvil](docs/img/eventos-movil.png)
+[Arquitectura y reglas](docs/arquitectura.md) · [Pruebas y cobertura](docs/pruebas.md) · [Sesiones](docs/img/sesiones.png) · [Auditoría](docs/img/auditoria-politica.png) · [Vista móvil](docs/img/politica-movil.png)
+
+## Fase 9 · Zero Trust y acceso contextual
+
+**¿Qué pasa si Ana abre otra sesión después de que Bruno aprueba su permiso?** La API bloquea la lectura y registra el motivo. Desde **Políticas**, Ana puede identificar la restricción y cerrar la otra sesión. Si el permiso sigue vigente y cumple las reglas de la sede, podrá leer el informe sin solicitar una nueva aprobación.
+
+Al solicitar, aprobar o leer, la API comprueba las sesiones de la persona que ejecuta la acción, el estado de su sede y el plazo autorizado. Las restricciones permiten seguir rechazando solicitudes y revocando permisos.
+
+**[GitHub Actions](https://github.com/GianSandoval5/secureflow-architect/actions/runs/53139359026)** · 86 pruebas Java aprobadas · 94,49 % de cobertura de líneas Java · 6.370 solicitudes de auditoría y eventos sin errores en la nueva ejecución de k6
+
+![Panel de Políticas de Ana con dos sesiones y acceso restringido](docs/img/politica.png)
+
+[Ver el bloqueo en auditoría](docs/img/auditoria-politica.png) · [Reglas y límites](docs/arquitectura.md#políticas-de-acceso-contextual) · [Demostración](#probar-un-permiso-con-dos-sesiones) · [Pruebas de la fase 9](docs/pruebas.md#verificación-de-la-fase-9)
+
+## Fase 8 · Rendimiento y recuperación con k6
+
+**6.126 solicitudes HTTP sin errores ni respuestas inválidas** en las rutas de auditoría y eventos. Con Redis en pausa, PostgreSQL atendió las 172 lecturas del panel. El p95 de eventos pasó de 31,35 ms a 365,27 ms durante la interrupción. Tras reanudar Redis, la primera lectura verificada desde la caché llegó en 332 ms.
+
+![Comparación de la latencia de auditoría y eventos en las cuatro fases de k6](docs/img/rendimiento.png)
+
+[Resultados y cómo repetir la prueba](docs/rendimiento.md) · [Ejecución en GitHub Actions](https://github.com/GianSandoval5/secureflow-architect/actions/runs/53071858475/job/164341021676)
 
 ## Fase 7 · Azure y Terraform
 
@@ -72,7 +92,7 @@ Cada usuario puede revisar sus sesiones activas y cerrar otra desde **Mis sesion
 
 Necesitas Git, Python 3 y Docker con Compose v2. Deja libres los puertos 8080, 8180 y 3000. La aplicación y las cuentas de ejemplo están pensadas para un laboratorio local con datos ficticios.
 
-### Actualizar desde las fases 2 a 5
+### Actualizar desde las fases 2 a 8
 
 **Terminal nueva, en la raíz de tu clon**. Usa el nombre del proyecto de Compose que ya tiene tus datos. Si iniciaste el entorno con `-p secureflow-v2`, conserva ese parámetro en los dos comandos de Compose.
 
@@ -83,7 +103,7 @@ docker compose up -d --build
 docker compose ps
 ```
 
-El script conserva `.env` y genera los archivos privados de `.secrets/` que falten, incluida la clave de Grafana. El servicio `schema` aplica los permisos y finaliza con código 0. Vault registra la cuenta de PostgreSQL y la API procesa también la auditoría anterior. Los eventos antiguos pueden aparecer como pendientes durante la primera carga. No se requiere reiniciar la configuración de Keycloak. Continúa con el [inicio de sesión](#iniciar-sesión).
+El script conserva `.env` y genera los archivos privados de `.secrets/` que falten, incluida la clave de Grafana. El servicio `schema` crea las políticas iniciales que falten, conserva los límites de las sedes ya configuradas, aplica los permisos y finaliza con código 0. Vault registra la cuenta de PostgreSQL y la API procesa también la auditoría anterior. Los eventos antiguos pueden aparecer como pendientes durante la primera carga. No se requiere reiniciar la configuración de Keycloak. Continúa con el [inicio de sesión](#iniciar-sesión).
 
 ### Si aún tienes la fase 1
 
@@ -135,6 +155,14 @@ El script crea `.env` para las cuentas iniciales y `.secrets/` para Vault y Graf
 5. Ingresa como **carla** y revisa los eventos en orden cronológico inverso. Como prueba adicional, crea una solicitud con **diego**. Bruno y Carla no pueden verla. Lima no tiene supervisor en esta versión.
 
 Para cambiar de cuenta en un solo perfil usa **Cerrar sesión**. Las pestañas del mismo perfil comparten la sesión de Keycloak.
+
+### Probar un permiso con dos sesiones
+
+Haz esta variante justo después del paso 2 de la demostración, con la solicitud aprobada.
+
+1. Abre otra sesión de **ana** en un perfil independiente. En el primero, pulsa **Actualizar** y luego **Abrir informe**. La solicitud figura como aprobada, pero la API responde con HTTP 403.
+2. En **Políticas**, comprueba que aparecen dos sesiones. Pulsa **Revisar sesiones**, **Cerrar otra sesión** y **Confirmar cierre**. El segundo perfil tendrá que volver a identificarse.
+3. Regresa a **Solicitudes** en el primer perfil y abre el informe. Continúa con la revocación del paso 4. En la auditoría de **carla**, busca la razón **Varias sesiones activas** en la lectura anterior al cierre remoto.
 
 ### Probar el cierre remoto y una alerta
 

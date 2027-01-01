@@ -17,6 +17,7 @@ flowchart TD
     B --> T["Trivy y CycloneDX"]
     T --> I["Comprobar el contenedor en ejecución"]
     I --> E["Chromium y recuperación de servicios"]
+    E --> K["Carga y recuperación de Redis con k6"]
 ```
 
 | Control | Criterio de rechazo |
@@ -30,6 +31,7 @@ flowchart TD
 | Ejecución | Usuario inesperado, contenedor privilegiado, capacidades adicionales, raíz escribible, elevación de privilegios permitida, identidad AppRole escribible o variables administrativas prohibidas |
 | Infraestructura | Formato, validación del proveedor, planes simulados o pruebas de política y despliegue fallidos |
 | Integración | Error del recorrido de navegador, reglas de Prometheus, rotación, recuperación o estado de salud del contenedor |
+| [Rendimiento](rendimiento.md#criterios-de-aceptación) | Errores HTTP, resultados incorrectos, origen de datos inesperado o incumplimiento de los umbrales de k6 |
 
 El [instalador](../scripts/security/install.sh) verifica el SHA-256 de cada archivo antes de extraerlo. El flujo fija las acciones por revisión y las tres bases del [Dockerfile](../Dockerfile) por digest. Para actualizar una versión hay que revisar tanto el origen como el identificador de la nueva publicación.
 

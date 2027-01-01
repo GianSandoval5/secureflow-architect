@@ -2,6 +2,44 @@
 
 [Inicio](../README.md) · [Arquitectura](arquitectura.md) · [Flujo de integración](../.github/workflows/ci.yml)
 
+## Verificación de la fase 9
+
+**1 de enero de 2027** · [Código 27d7829](https://github.com/GianSandoval5/secureflow-architect/tree/27d78299a9905ddb85a49383aa6c83f40306eca8) · [Ejecución completa](https://github.com/GianSandoval5/secureflow-architect/actions/runs/53139359026) · [Reglas de acceso](arquitectura.md#políticas-de-acceso-contextual)
+
+### Qué cambia con una segunda sesión
+
+El [recorrido en Chromium](../scripts/browser.py) comprueba el ciclo completo con las cuentas de Piura. La cuenta de Diego en Lima permite verificar el aislamiento entre sedes.
+
+1. Bruno aprueba la solicitud de Ana. Al abrir otra sesión de Ana, la lectura devuelve HTTP 403 con `X-Policy-Reason: MULTIPLE_SESSIONS`. La interfaz muestra la restricción y oculta el lote.
+2. Ana cancela un primer intento de cierre. Ambas sesiones siguen abiertas. Al confirmar el cierre remoto, el perfil cerrado obtiene un 401 y Keycloak pide autenticarse.
+3. Desde la sesión original, Ana abre el lote `SF-2048` con el mismo permiso. Tras la revocación, la siguiente lectura queda bloqueada.
+4. Carla ve **Varias sesiones activas** en auditoría, tres lecturas bloqueadas, una permitida y un cierre remoto. La solicitud de Diego en Lima no aparece en Piura.
+
+[Captura de escritorio](img/politica.png) · [Captura móvil](img/politica-movil.png) · [Repetir el caso](../README.md#probar-un-permiso-con-dos-sesiones)
+
+![Auditoría de Piura con el bloqueo por sesiones simultáneas, el cierre remoto y la lectura posterior del mismo permiso](img/auditoria-politica.png)
+
+### Pruebas y cobertura
+
+| Control | Resultado |
+| --- | --- |
+| [Java](https://github.com/GianSandoval5/secureflow-architect/actions/runs/53139359026/job/164553424691) · [JUnit y JaCoCo](https://github.com/GianSandoval5/secureflow-architect/actions/runs/53139359026/artifacts/18401038288) | 86 pruebas aprobadas, sin omisiones. Se cubrieron 446 de 472 líneas (94,49 %) y 152 de 183 ramas (83,06 %). SpotBugs registró 0 hallazgos |
+| [Reglas de acceso](../src/test/java/pe/secureflow/AccessTests.java) | Se verificaron la sede autenticada, la separación Piura/Lima, las reglas ausentes, las sesiones múltiples, la revocación durante una suspensión y los cambios del plazo entre operaciones |
+| [Privilegios](../infra/vault/check.sql) | La cuenta de ejecución puede consultar las reglas, sin modificarlas. El rotador no puede leerlas |
+| [Frontend](https://github.com/GianSandoval5/secureflow-architect/actions/runs/53139359026/job/164553424771) · [Seguridad](https://github.com/GianSandoval5/secureflow-architect/actions/runs/53139359026/job/164553353582) · [Terraform](https://github.com/GianSandoval5/secureflow-architect/actions/runs/53139359026/job/164553424750) | Compilación, revisión de dependencias, historial, Dockerfile y validación con proveedor simulado. Sin despliegue en Azure |
+| [Imagen de la aplicación](https://github.com/GianSandoval5/secureflow-architect/actions/runs/53139359026/artifacts/18402175382) | Trivy analizó 73 paquetes de sistema y 125 de Java sin registrar hallazgos en esa imagen. El inventario CycloneDX contiene 199 componentes |
+| [Integración](https://github.com/GianSandoval5/secureflow-architect/actions/runs/53139359026/job/164553424712) · [15 capturas de Chromium](https://github.com/GianSandoval5/secureflow-architect/actions/runs/53139359026/artifacts/18401367281) | Cierre de sesión, lectura y revocación, rotación de credenciales, recuperación de Kafka y Redis, alertas y trazabilidad de la petición en Grafana |
+
+**[Regresión con k6 en GitHub Actions](https://github.com/GianSandoval5/secureflow-architect/actions/runs/53139359026/artifacts/18401867780)**. La versión `27d7829` completó 6.370 solicitudes de auditoría y eventos sin errores HTTP ni respuestas inválidas. Con 12 sesiones se registraron 198,47 solicitudes por segundo y un p95 de eventos de 23,72 ms. Durante la pausa de Redis, las 172 lecturas del panel se atendieron desde PostgreSQL y el p95 de eventos fue de 360,84 ms. Tras solicitar la reanudación, la primera lectura verificada desde Redis llegó en 330 ms.
+
+En una ejecución local independiente con procesos nativos, k6 registró 6.254 solicitudes sin errores HTTP ni resultados inválidos. Durante la pausa de Redis, PostgreSQL atendió las 176 lecturas del panel. La primera lectura comprobada desde Redis tras solicitar la reanudación llegó en 227 ms.
+
+## Verificación de la fase 8
+
+[GitHub Actions](https://github.com/GianSandoval5/secureflow-architect/actions/runs/53071858475) · [Mediciones, gráfica y criterios de aceptación](rendimiento.md)
+
+Se realizaron 6.126 solicitudes de lectura con k6 sin errores HTTP ni respuestas inválidas. La prueba de estrés alcanzó 189,41 solicitudes por segundo con 12 sesiones de la misma cuenta de auditoría. Las pruebas de carga cubren auditoría y eventos. La autorización para leer conciliaciones se verifica por separado con Java y Chromium.
+
 ## Verificación de la fase 7
 
 **31 de diciembre de 2026** · [Código ed08b0a](https://github.com/GianSandoval5/secureflow-architect/tree/ed08b0a1e3321c715ecc97d36464c7fe2117b768) · [Ejecución completa](https://github.com/GianSandoval5/secureflow-architect/actions/runs/53070824139) · [Guía de Azure](azure.md)

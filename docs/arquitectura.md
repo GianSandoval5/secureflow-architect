@@ -1,6 +1,6 @@
 # Arquitectura de SecureFlow
 
-[Inicio](../README.md) · [Pruebas](pruebas.md) · [Políticas en Java](../src/main/java/pe/secureflow/AccessController.java) · [Dominio de Keycloak](../infra/keycloak/secureflow-realm.json)
+[Inicio](../README.md) · [Pruebas](pruebas.md) · [Políticas en Java](../src/main/java/pe/secureflow/AccessPolicy.java) · [Dominio de Keycloak](../infra/keycloak/secureflow-realm.json)
 
 ## Identidad y autorización
 
@@ -23,6 +23,42 @@ flowchart TD
 El proveedor de identidad recibe la contraseña y el segundo factor. El cliente web público intercambia el código mediante PKCE con S256. Keycloak JS conserva los tokens en memoria. La API verifica la firma mediante las claves del dominio, el emisor y la audiencia `secureflow-api`. También exige vencimiento, sujeto, usuario, cliente autorizado `secureflow-web` y un único rol y sede reconocidos. Consulta [Actor.java](../src/main/java/pe/secureflow/Actor.java) y [la configuración del servidor](../src/main/resources/application.properties).
 
 La cuenta de Bruno tiene la acción inicial `CONFIGURE_TOTP`. La prueba cierra su sesión y comprueba un nuevo inicio con código temporal. Esta configuración cubre la cuenta de ejemplo. La API no exige una prueba de autenticación reforzada en cada decisión. Antes de añadir supervisores se debe exigir el segundo factor por política de rol y validar el nivel de autenticación requerido.
+
+## Políticas de acceso contextual
+
+La fase 9 aplica principios de Zero Trust a tres acciones concretas. [SessionGuard](../src/main/java/pe/secureflow/SessionGuard.java) contrasta el identificador de sesión del token con Keycloak y cuenta las sesiones de esa cuenta. [AccessPolicy](../src/main/java/pe/secureflow/AccessPolicy.java) consulta en PostgreSQL la regla de la sede del token validado. [AccessController](../src/main/java/pe/secureflow/AccessController.java) combina ese contexto con la autorización de cada operación.
+
+| Acción | Cuenta evaluada | Requisitos adicionales | Evento si falla la política |
+| --- | --- | --- | --- |
+| Solicitar | Analista | Motivo y plazo válidos | `REQUEST_BLOCKED` |
+| Aprobar | Supervisor | Solicitud pendiente de otra persona de su sede | `APPROVAL_BLOCKED` |
+| Leer | Analista | Permiso propio, aprobado y vigente en su sede | `BLOCKED` |
+
+El panel obtiene `site`, `activeSessions`, `maxMinutes` y `restriction` de `GET /api/security/policy`. La respuesta describe el contexto en ese instante. La API vuelve a comprobar las condiciones al ejecutar la operación, aunque el cliente omita el panel o conserve una captura anterior.
+
+| Motivo | Condición que bloquea el acceso |
+| --- | --- |
+| `NO_POLICY` | Falta la regla de la sede. El panel devuelve un máximo de 0 minutos |
+| `SITE_SUSPENDED` | La sede está suspendida |
+| `MULTIPLE_SESSIONS` | La sesión actual es válida y la cuenta tiene más de una sesión abierta |
+| `DURATION_LIMIT` | La duración original supera el máximo vigente. Se comprueba en la operación, incluso si quedan pocos minutos |
+
+El primer motivo aplicable produce HTTP 403, con `reason` en el cuerpo y `X-Policy-Reason` en la cabecera. La transacción registra el motivo en `audit_event.policy_reason` antes de salir, sin conceder acceso ni cambiar el permiso. Una lectura sin permiso vigente genera un bloqueo genérico. Si Keycloak ya cerró la sesión actual, la petición falla antes con HTTP 401.
+
+**Restricción temporal y revocación.** Al cerrar la sesión adicional, un permiso aún vigente puede volver a utilizarse. Su vencimiento original se mantiene. Para invalidarlo de forma definitiva, un supervisor debe revocarlo. El cierre remoto, el rechazo, la revocación y la auditoría siguen disponibles para los perfiles autorizados.
+
+### Administrar las reglas del laboratorio
+
+El [esquema](../src/main/resources/schema.sql) inicializa Piura y Lima con un máximo de 60 minutos y conserva los valores existentes al volver a ejecutarse. El administrador de la base puede ajustar `max_minutes` a 15, 30 o 60 y usar `suspended` para suspender una sede. Una fila eliminada se vuelve a crear en la próxima migración. La [cuenta de la API](../infra/vault/roles.sql) solo tiene permiso de lectura sobre `site_policy` y el rotador carece de acceso a esa tabla.
+
+**Terminal nueva, en la raíz del repositorio**, con Docker Compose en ejecución. Esta consulta permite verificar las reglas sin cambiarlas.
+
+```sh
+docker compose exec -T postgres psql -X -U secureflow -d secureflow -v ON_ERROR_STOP=1 \
+  -c 'SELECT site, suspended, max_minutes FROM site_policy ORDER BY site'
+```
+
+**Alcance.** La comprobación ocurre por operación. El rol y la sede proceden del JWT y pueden conservar su valor hasta que se renueve. La verificación de sesiones y la lectura en PostgreSQL no son atómicas entre servicios. Un cambio posterior no retira información ya entregada. El laboratorio no verifica la integridad del dispositivo ni la ubicación física.
 
 ## Ciclo de un permiso
 
@@ -80,7 +116,7 @@ Las sesiones representan inicios de sesión en Keycloak y pueden abarcar más de
 
 El [panel de seguridad](../src/main/java/pe/secureflow/SecurityController.java) se limita a la sede del auditor. Cuenta eventos `BLOCKED`, `ACCESSED` y `REMOTE_LOGOUT` durante las últimas 24 horas. Agrupa los bloqueos por nombre de usuario en los últimos cinco minutos y muestra hasta 100 cuentas que alcancen tres intentos. El inicio de la ventana queda excluido y el fin incluido. Al avanzar el reloj, las alertas desaparecen y los eventos se conservan. Este cálculo depende de que los nombres de usuario se mantengan estables.
 
-Las lecturas bloqueadas corresponden al informe protegido solicitado por un analista sin permiso vigente. Las alertas sirven para revisión humana. No bloquean cuentas automáticamente ni se envían fuera del panel.
+Una lectura bloqueada puede deberse a la ausencia de un permiso vigente o a una restricción de la política de acceso. Las solicitudes y aprobaciones bloqueadas tienen sus propios eventos y quedan fuera de este contador. Las alertas sirven para revisión humana. No bloquean cuentas automáticamente ni se envían fuera del panel.
 
 ## Actualizar el dominio existente
 
@@ -226,6 +262,7 @@ Prometheus, Jaeger y el puerto de gestión de Spring quedan dentro de la red de 
 | `POST /api/requests/{id}/{decision}` | Supervisor | 204 para `APPROVE`, `DENY` o `REVOKE` |
 | `GET /api/reconciliation` | Analista con permiso vigente | Lote de ejemplo y totales |
 | `GET /api/audit` | Auditor | Eventos recientes de la sede |
+| `GET /api/security/policy` | Todos los perfiles | Contexto de la propia cuenta y límites de su sede |
 | `GET /api/security/sessions` | Todos los perfiles | Sesiones de la cuenta autenticada |
 | `DELETE /api/security/sessions/{id}` | Titular | 204 al cerrar otra sesión, 409 para la actual y 404 si no pertenece a la lista |
 | `GET /api/security/summary` | Auditor | Indicadores y alertas de su sede |
