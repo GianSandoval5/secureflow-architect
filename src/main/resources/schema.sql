@@ -37,3 +37,13 @@ CREATE TABLE IF NOT EXISTS audit_totals (
     hits BIGINT NOT NULL CHECK (hits > 0),
     PRIMARY KEY(site, action)
 );
+
+-- The runtime can consult this table but cannot change its own policy.
+CREATE TABLE IF NOT EXISTS site_policy (
+    site VARCHAR(16) PRIMARY KEY CHECK (site IN ('piura','lima')),
+    suspended BOOLEAN NOT NULL,
+    max_minutes INTEGER NOT NULL CHECK (max_minutes IN (15,30,60))
+);
+INSERT INTO site_policy SELECT 'piura', FALSE, 60 WHERE NOT EXISTS (SELECT 1 FROM site_policy WHERE site='piura');
+INSERT INTO site_policy SELECT 'lima', FALSE, 60 WHERE NOT EXISTS (SELECT 1 FROM site_policy WHERE site='lima');
+ALTER TABLE audit_event ADD COLUMN IF NOT EXISTS policy_reason VARCHAR(32);

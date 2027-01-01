@@ -657,3 +657,9 @@ progress::-moz-progress-bar {
   font-weight: 600;
   font-size: 16px;
 }
+.policy-stats strong {
+  font-size: clamp(20px, 2.6vw, 30px);
+}
+.notice .secondary {
+  margin-top: 12px;
+}

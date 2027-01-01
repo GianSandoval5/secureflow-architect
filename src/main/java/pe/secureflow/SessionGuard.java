@@ -37,6 +37,7 @@ class SessionGuard implements HandlerInterceptor, WebMvcConfigurer {
             throw new ResponseStatusException(HttpStatus.UNAUTHORIZED);
         }
         request.setAttribute("activeSessions", entries);
+        request.setAttribute("sessionCount", entries.size());
         return true;
     }
 }

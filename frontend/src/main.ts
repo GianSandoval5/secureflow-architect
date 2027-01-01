@@ -22,6 +22,13 @@ interface Audit {
   actor: string;
   action: string;
   requestId: number | null;
+  policyReason: string | null;
+}
+interface AccessPolicy {
+  site: string;
+  activeSessions: number;
+  maxMinutes: number;
+  restriction: string | null;
 }
 interface Device {
   id: string;
@@ -57,7 +64,7 @@ interface Report {
   differences: number;
 }
 class HttpFailure extends Error {
-  constructor(readonly status: number) {
+  constructor(readonly status: number, readonly reason: string | null = null) {
     super();
   }
 }
@@ -89,6 +96,19 @@ class Console implements OnInit, OnDestroy {
   tab = signal("requests");
   filter = signal("ALL");
   roles = { analyst: "Analista", reviewer: "Supervisor", auditor: "Auditor" };
+  policy = signal<AccessPolicy | null>(null);
+  reasons: Record<string, string> = {
+    MULTIPLE_SESSIONS: "Hay varias sesiones abiertas. Conserva una sola desde Mis sesiones.",
+    SITE_SUSPENDED: "El acceso al informe está suspendido en tu sede.",
+    DURATION_LIMIT: "La duración supera el límite actual de tu sede.",
+    NO_POLICY: "Tu sede no tiene una política configurada.",
+  };
+  auditReasons: Record<string, string> = {
+    MULTIPLE_SESSIONS: "Varias sesiones activas",
+    SITE_SUSPENDED: "Sede suspendida",
+    DURATION_LIMIT: "Duración superior al límite",
+    NO_POLICY: "Sin política de sede",
+  };
   labels: Record<string, string> = {
     PENDING: "Pendiente",
     APPROVED: "Aprobada",
@@ -96,6 +116,8 @@ class Console implements OnInit, OnDestroy {
     REVOKED: "Revocada",
     EXPIRED: "Vencida",
     REQUESTED: "Solicitud creada",
+    REQUEST_BLOCKED: "Solicitud bloqueada",
+    APPROVAL_BLOCKED: "Aprobación bloqueada",
     ACCESSED: "Lectura permitida",
     REMOTE_LOGOUT: "Cierre remoto",
     BLOCKED: "Lectura bloqueada",
@@ -141,6 +163,7 @@ class Console implements OnInit, OnDestroy {
     this.ngOnDestroy();
     this.profile.set(null);
     this.report.set(null);
+    this.policy.set(null);
     this.entries.set([]);
     this.events.set([]);
     this.devices.set([]);
@@ -171,10 +194,11 @@ class Console implements OnInit, OnDestroy {
       },
       body: data ? JSON.stringify(data) : undefined,
     });
-    if (!response.ok) throw new HttpFailure(response.status);
+    if (!response.ok) throw new HttpFailure(response.status, response.headers.get("X-Policy-Reason"));
     return response.status === 204 ? (undefined as T) : response.json();
   }
   private handle(e: unknown) {
+    this.policy.set(null);
     const status = e instanceof HttpFailure ? e.status : 0;
     if (status === 401) {
       this.reset();
@@ -183,6 +207,10 @@ class Console implements OnInit, OnDestroy {
 
     this.confirming.set(null);
     this.report.set(null);
+    if (e instanceof HttpFailure && e.status === 403 && e.reason && this.reasons[e.reason]) {
+      this.error.set("Acceso denegado. " + this.reasons[e.reason]);
+      return;
+    }
     this.error.set(
       (
         {
@@ -214,6 +242,10 @@ class Console implements OnInit, OnDestroy {
     }
   }
   private async refresh() {
+    if (this.tab() === "policy") {
+      this.policy.set(await this.api<AccessPolicy>("/security/policy"));
+      return;
+    }
     if (this.tab() === "sessions") {
       const sessions = await this.api<Device[]>("/security/sessions");
       this.devices.set(
@@ -261,6 +293,7 @@ class Console implements OnInit, OnDestroy {
     this.confirming.set(null);
     this.summary.set(null);
     this.pipeline.set(null);
+    this.policy.set(null);
     this.devices.set([]);
     this.tab.set(name);
     this.filter.set("ALL");

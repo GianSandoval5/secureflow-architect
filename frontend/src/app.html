@@ -116,9 +116,27 @@
           <footer>Hora de Lima · Actualización cada 20 segundos mientras esta pestaña esté visible</footer>
         }
       } @else if(tab()==='policy'){
+        @if(policy(); as rule){
+          <div class="scope">Informe de conciliaciones · Sede {{rule.site}}</div>
+          <div class="stats policy-stats">
+            <section><i></i>Sesiones activas<strong>{{rule.activeSessions}}</strong></section>
+            <section><i></i>Máximo por permiso<strong>{{rule.maxMinutes}} min</strong></section>
+            <section><i></i>Sede<strong>{{rule.restriction==='NO_POLICY'?'Sin regla':rule.restriction==='SITE_SUSPENDED'?'En pausa':'Activa'}}</strong></section>
+          </div>
+          @if(rule.restriction){
+            <section class="notice" data-test="restriction">
+              <b>Restricción de acceso</b>
+              <p>{{reasons[rule.restriction]}}</p>
+              @if(rule.restriction==='MULTIPLE_SESSIONS'){
+                <button class="secondary" (click)="show('sessions')">Revisar sesiones</button>
+              }
+            </section>
+          }
+        }
         <section class="policy">
-          <h2>Informe de conciliaciones</h2>
-          <p>El analista solicita lectura por 15, 30 o 60 minutos. Puede tener una solicitud abierta a la vez.</p>
+          <h2>Reglas del informe</h2>
+          <p>Para solicitar, aprobar o leer se necesita una sola sesión, una sede activa y un plazo dentro del límite actual.</p>
+          <p>La API vuelve a evaluar estas condiciones en cada operación. El cierre de sesiones, el rechazo y la revocación siguen disponibles.</p>
           <p>Un supervisor de la misma sede aprueba, rechaza o revoca. El plazo comienza al aprobar.</p>
           <p>El auditor consulta las últimas 100 solicitudes y los últimos 100 eventos de su sede.</p>
           <p>Cada lectura requiere un permiso vigente. Una revocación bloquea la siguiente lectura.</p>
@@ -133,7 +151,8 @@
           <section><div class="bar"><h2>Registro de eventos</h2><small>Hora de Lima</small></div>
           @for(ev of events();track ev.id){
             <div class="row"><span class="dot" [attr.data-kind]="ev.action"></span>
-              <div class="grow"><b>{{labels[ev.action]}}</b><p>{{ev.actor}} @if(ev.requestId){ · Solicitud #{{ev.requestId}}}</p></div>
+              <div class="grow"><b>{{labels[ev.action]}}</b><p>{{ev.actor}} @if(ev.requestId){ · Solicitud #{{ev.requestId}}}</p>
+                @if(ev.policyReason){<p>{{auditReasons[ev.policyReason]}}</p>}</div>
               <time>{{date(ev.time)}}</time>
             </div>
           } @empty {<p class="empty">Aún no hay eventos en esta sede.</p>}

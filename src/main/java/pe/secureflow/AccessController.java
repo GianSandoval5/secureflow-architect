@@ -13,6 +13,7 @@ import java.util.Map;
 import java.util.Set;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.security.oauth2.jwt.Jwt;
@@ -26,7 +27,10 @@ public class AccessController {
     private final JdbcClient db;
     private final Clock clock;
 
-    AccessController(JdbcClient db, Clock clock) {
+    private final AccessPolicy policy;
+
+    AccessController(JdbcClient db, Clock clock, AccessPolicy policy) {
+        this.policy = policy;
         this.db = db;
         this.clock = clock;
     }
@@ -34,8 +38,34 @@ public class AccessController {
     record RequestForm(@NotBlank @Size(min = 8, max = 160) String purpose, int minutes) {}
     record RequestView(long id, String owner, String purpose, String state,
                        int minutes, Instant created, Instant expires) {}
-    record Event(long id, Instant time, String actor, String action, Long requestId) {}
+    record Event(long id, Instant time, String actor, String action, Long requestId, String policyReason) {}
     enum Decision { APPROVE, DENY, REVOKE }
+
+    private static final class PolicyDenied extends RuntimeException {
+        PolicyDenied(AccessPolicy.Reason reason) {
+            super(reason.name());
+        }
+    }
+
+    @ExceptionHandler(PolicyDenied.class)
+    ResponseEntity<Map<String, String>> denied(PolicyDenied error) {
+        return ResponseEntity.status(HttpStatus.FORBIDDEN).header("X-Policy-Reason", error.getMessage())
+            .body(Map.of("reason", error.getMessage()));
+    }
+
+    @GetMapping("/security/policy")
+    AccessPolicy.Context context(@AuthenticationPrincipal Jwt token, @RequestAttribute int sessionCount) {
+        return policy.current(Actor.from(token), sessionCount);
+    }
+
+    // Called before any state change. Only the denial event commits on a policy refusal.
+    private void enforce(Actor actor, int sessions, int minutes, String event, Long id) {
+        var reason = policy.current(actor, sessions).evaluate(minutes);
+        if (reason != null) {
+            recordEvent(actor, event, id, reason.name());
+            throw new PolicyDenied(reason);
+        }
+    }
 
     @GetMapping("/me")
     Map<String, String> me(@AuthenticationPrincipal Jwt token) {
@@ -66,13 +96,15 @@ public class AccessController {
 
     @PostMapping("/requests")
     @ResponseStatus(HttpStatus.CREATED)
-    @Transactional
-    Map<String, Long> create(@AuthenticationPrincipal Jwt token, @Valid @RequestBody RequestForm form) {
+    @Transactional(noRollbackFor = PolicyDenied.class)
+    Map<String, Long> create(@AuthenticationPrincipal Jwt token, @RequestAttribute int sessionCount,
+                             @Valid @RequestBody RequestForm form) {
         Actor a = Actor.from(token);
         a.require("analyst");
         if (!Set.of(15, 30, 60).contains(form.minutes()) || form.purpose().strip().length() < 8) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
         }
+        enforce(a, sessionCount, form.minutes(), "REQUEST_BLOCKED", null);
         var now = Timestamp.from(clock.instant());
         // A unique slot prevents concurrent open grants for the same subject.
         db.sql("UPDATE access_request SET open_owner = NULL WHERE open_owner = ? AND expires_at <= ?")
@@ -93,8 +125,9 @@ public class AccessController {
 
     @PostMapping("/requests/{id}/{decision}")
     @ResponseStatus(HttpStatus.NO_CONTENT)
-    @Transactional
-    void decide(@AuthenticationPrincipal Jwt token, @PathVariable long id, @PathVariable Decision decision) {
+    @Transactional(noRollbackFor = PolicyDenied.class)
+    void decide(@AuthenticationPrincipal Jwt token, @RequestAttribute int sessionCount,
+                @PathVariable long id, @PathVariable Decision decision) {
         Actor a = Actor.from(token);
         a.require("reviewer");
         var row = db.sql("""
@@ -110,6 +143,7 @@ public class AccessController {
             case REVOKE -> "REVOKED";
         };
         if (decision == Decision.APPROVE) {
+            enforce(a, sessionCount, row.minutes(), "APPROVAL_BLOCKED", id);
             Timestamp end = Timestamp.from(clock.instant().plusSeconds(60L * row.minutes()));
             db.sql("UPDATE access_request SET state=?, expires_at=? WHERE id=?")
                 .params(next, end, id).update();
@@ -121,19 +155,21 @@ public class AccessController {
     }
 
     @GetMapping("/reconciliation")
-    @Transactional(noRollbackFor = ResponseStatusException.class)
-    Map<String, Object> reconciliation(@AuthenticationPrincipal Jwt token) {
+    @Transactional(noRollbackFor = {ResponseStatusException.class, PolicyDenied.class})
+    Map<String, Object> reconciliation(@AuthenticationPrincipal Jwt token, @RequestAttribute int sessionCount) {
         Actor a = Actor.from(token);
         a.require("analyst");
         var grant = db.sql("""
-            SELECT id FROM access_request WHERE open_owner=? AND site=? AND state='APPROVED'
-            AND expires_at > ? FOR UPDATE
-            """).params(a.id(), a.site(), Timestamp.from(clock.instant())).query(Long.class).optional();
-        if (grant.isEmpty()) {
+            SELECT * FROM access_request WHERE open_owner=? AND site=? AND state='APPROVED'
+            FOR UPDATE
+            """).params(a.id(), a.site()).query(this::view).optional();
+        if (grant.isEmpty() || !"APPROVED".equals(grant.get().state())) {
             recordEvent(a, "BLOCKED", null);
             throw Actor.forbidden();
         }
-        recordEvent(a, "ACCESSED", grant.get());
+        var approved = grant.get();
+        enforce(a, sessionCount, approved.minutes(), "BLOCKED", approved.id());
+        recordEvent(a, "ACCESSED", approved.id());
         // Synthetic resource for the authorization demo.
         return Map.of("batch", "SF-2048", "matches", 142, "differences", 3);
     }
@@ -145,12 +181,19 @@ public class AccessController {
         return db.sql("SELECT * FROM audit_event WHERE site=? ORDER BY id DESC LIMIT 100")
             .param(a.site()).query((rs, i) -> new Event(rs.getLong("id"),
                 rs.getTimestamp("occurred_at").toInstant(), rs.getString("actor"),
-                rs.getString("action"), rs.getObject("request_id", Long.class))).list();
+                rs.getString("action"), rs.getObject("request_id", Long.class), rs.getString("policy_reason"))).list();
     }
 
     private void recordEvent(Actor a, String action, Long id) {
-        db.sql("INSERT INTO audit_event(occurred_at,actor,site,action,request_id,traceparent) VALUES (?,?,?,?,?,?)")
+        recordEvent(a, action, id, null);
+    }
+
+    private void recordEvent(Actor a, String action, Long id, String reason) {
+        db.sql("""
+            INSERT INTO audit_event(occurred_at,actor,site,action,request_id,traceparent,policy_reason)
+            VALUES (?,?,?,?,?,?,?)
+            """)
             .param(Timestamp.from(clock.instant())).param(a.name()).param(a.site()).param(action)
-            .param(id).param(AuditTracing.current()).update();
+            .param(id).param(AuditTracing.current()).param(reason).update();
     }
 }

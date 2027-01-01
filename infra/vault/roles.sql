@@ -24,3 +24,4 @@ GRANT SELECT, INSERT, UPDATE(state, expires_at, open_owner) ON access_request TO
 GRANT SELECT, INSERT, UPDATE(attempts, next_attempt_at, published_at, projected_at, duplicates)
     ON audit_event TO sf_runtime;
 GRANT SELECT, INSERT, UPDATE(hits) ON audit_totals TO sf_runtime;
+GRANT SELECT ON site_policy TO sf_runtime;

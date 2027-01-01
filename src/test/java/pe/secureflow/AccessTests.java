@@ -82,6 +82,7 @@ class AccessTests {
     private static final String CURRENT = "test-session";
     private static final String OTHER = "second-session";
     private static final String SESSIONS = "/api/security/sessions";
+    private static final String POLICY = "/api/security/policy";
     private static final String SUMMARY = "/api/security/summary";
     private static final KeycloakSessions.Entry SELF =
         new KeycloakSessions.Entry(CURRENT, 100, 110, "Chrome");
@@ -109,6 +110,8 @@ class AccessTests {
     final RequestPostProcessor diego = user("diego", "sf-analyst", "sf-lima");
 
     @BeforeEach void reset() {
+        db.update("DELETE FROM site_policy");
+        db.update("INSERT INTO site_policy VALUES ('piura', FALSE, 60), ('lima', FALSE, 60)");
         db.update("DELETE FROM audit_totals");
         when(redis.opsForValue()).thenReturn(values);
         db.update("DELETE FROM audit_event");
@@ -141,7 +144,7 @@ class AccessTests {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"/api/me", REQUEST, AUDIT, REPORT, SESSIONS, SUMMARY, EVENTS})
+    @ValueSource(strings = {"/api/me", REQUEST, AUDIT, REPORT, SESSIONS, SUMMARY, EVENTS, POLICY})
     void anonymousRejected(String path) throws Exception {
         mvc.perform(get(path)).andExpect(status().isUnauthorized());
     }
@@ -203,6 +206,85 @@ class AccessTests {
     void invalidForm(String input) throws Exception {
         mvc.perform(post(REQUEST).with(ana).contentType("application/json").content(input))
             .andExpect(status().isBadRequest());
+    }
+
+    @Test void policyUsesAuthenticatedSiteAndSessionCount() throws Exception {
+        db.update("UPDATE site_policy SET suspended=true WHERE site='lima'");
+        when(sessions.active(any())).thenReturn(List.of(SELF, SECOND));
+        mvc.perform(get(POLICY + "?site=lima&sessionCount=1").with(ana))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.site").value("piura"))
+            .andExpect(jsonPath("$.activeSessions").value(2))
+            .andExpect(jsonPath("$.restriction").value("MULTIPLE_SESSIONS"))
+            .andExpect(content().string(org.hamcrest.Matchers.not(org.hamcrest.Matchers.containsString(OTHER))));
+    }
+
+    @Test void suspendedSiteDoesNotAffectOtherBranches() throws Exception {
+        db.update("UPDATE site_policy SET suspended=true WHERE site='piura'");
+        mvc.perform(post(REQUEST).with(ana).contentType("application/json").content(FORM))
+            .andExpect(status().isForbidden()).andExpect(jsonPath("$.reason").value("SITE_SUSPENDED"));
+        mvc.perform(get(REQUEST).with(ana)).andExpect(jsonPath("$.length()").value(0));
+        mvc.perform(get(AUDIT).with(carla)).andExpect(jsonPath("$[0].action").value("REQUEST_BLOCKED"));
+        mvc.perform(post(REQUEST).with(diego).contentType("application/json").content(FORM))
+            .andExpect(status().isCreated());
+    }
+
+    @Test void absentPolicyDeniesAccessButAllowsRejection() throws Exception {
+        long id = create();
+        db.update("DELETE FROM site_policy WHERE site='piura'");
+        mvc.perform(get(POLICY).with(bruno)).andExpect(jsonPath("$.maxMinutes").value(0));
+        mvc.perform(post(decide(id,"APPROVE")).with(bruno)).andExpect(status().isForbidden())
+            .andExpect(header().string("X-Policy-Reason","NO_POLICY"));
+        mvc.perform(get(AUDIT).with(carla)).andExpect(jsonPath("$[0].action").value("APPROVAL_BLOCKED"))
+            .andExpect(jsonPath("$[0].policyReason").value("NO_POLICY"));
+        mvc.perform(post(decide(id,"DENY")).with(bruno)).andExpect(status().isNoContent());
+    }
+
+    @Test void secondSessionBlocksExistingGrantAndLeavesTrace() throws Exception {
+        long id = create();
+        mvc.perform(post(decide(id,"APPROVE")).with(bruno)).andExpect(status().isNoContent());
+        when(sessions.active(any())).thenReturn(List.of(SELF, SECOND));
+        mvc.perform(get(REPORT).with(ana)).andExpect(status().isForbidden())
+            .andExpect(jsonPath("$.reason").value("MULTIPLE_SESSIONS")).andExpect(jsonPath("$.batch").doesNotExist());
+        mvc.perform(get(AUDIT).with(carla)).andExpect(jsonPath("$[0].action").value("BLOCKED"))
+            .andExpect(jsonPath("$[0].requestId").value(id))
+            .andExpect(jsonPath("$[0].policyReason").value("MULTIPLE_SESSIONS"));
+        mvc.perform(delete(SESSIONS + "/" + OTHER).with(ana)).andExpect(status().isNoContent());
+        when(sessions.active(any())).thenReturn(List.of(SELF));
+        mvc.perform(get(REPORT).with(ana)).andExpect(status().isOk());
+    }
+
+    @Test void reviewerNeedsOneSessionToApproveButCanRevokeDuringSuspension() throws Exception {
+        long id = create();
+        when(sessions.active(any())).thenReturn(List.of(SELF, SECOND));
+        mvc.perform(post(decide(id,"APPROVE")).with(bruno)).andExpect(status().isForbidden());
+        when(sessions.active(any())).thenReturn(List.of(SELF));
+        mvc.perform(post(decide(id,"APPROVE")).with(bruno)).andExpect(status().isNoContent());
+        db.update("UPDATE site_policy SET suspended=true");
+        mvc.perform(get(REPORT).with(ana)).andExpect(status().isForbidden());
+        when(sessions.active(any())).thenReturn(List.of(SELF, SECOND));
+        mvc.perform(post(decide(id,"REVOKE")).with(bruno)).andExpect(status().isNoContent());
+        db.update("UPDATE site_policy SET suspended=false");
+        when(sessions.active(any())).thenReturn(List.of(SELF));
+        mvc.perform(get(REPORT).with(ana)).andExpect(status().isForbidden());
+    }
+
+    @Test void durationLimitIsReevaluatedOnEachOperation() throws Exception {
+        String hour = FORM.replace("15","60");
+        db.update("UPDATE site_policy SET max_minutes=30");
+        mvc.perform(post(REQUEST).with(ana).contentType("application/json").content(hour))
+            .andExpect(status().isForbidden()).andExpect(jsonPath("$.reason").value("DURATION_LIMIT"));
+        db.update("UPDATE site_policy SET max_minutes=60");
+        String body = mvc.perform(post(REQUEST).with(ana).contentType("application/json").content(hour))
+            .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString();
+        long id = json.readTree(body).get("id").longValue();
+        db.update("UPDATE site_policy SET max_minutes=30");
+        mvc.perform(post(decide(id,"APPROVE")).with(bruno)).andExpect(status().isForbidden());
+        db.update("UPDATE site_policy SET max_minutes=60");
+        mvc.perform(post(decide(id,"APPROVE")).with(bruno)).andExpect(status().isNoContent());
+        mvc.perform(get(REPORT).with(ana)).andExpect(status().isOk());
+        db.update("UPDATE site_policy SET max_minutes=15");
+        mvc.perform(get(REPORT).with(ana)).andExpect(status().isForbidden())
+            .andExpect(jsonPath("$.reason").value("DURATION_LIMIT"));
     }
 
     @Test void onlyOneOpenRequest() throws Exception {
