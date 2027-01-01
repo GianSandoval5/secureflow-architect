@@ -4,6 +4,8 @@
 
 ## Identidad y autorización
 
+El diagrama muestra la demo local. La aplicación obtiene el origen público de Keycloak mediante `GET /auth/config`. En el [perfil de Azure](azure.md), el valor procede de `KEYCLOAK_PUBLIC` y usa HTTPS. El [controlador](../src/main/java/pe/secureflow/IdentityConfig.java) valida el origen antes de utilizarlo en la política de seguridad del navegador. Los secretos de conexión permanecen fuera de la respuesta.
+
 ```mermaid
 flowchart TD
     UI["Navegador con Angular"] -->|"Ingreso y segundo factor"| KC["Keycloak · localhost:8180"]

@@ -2,6 +2,37 @@
 
 [Inicio](../README.md) · [Arquitectura](arquitectura.md) · [Flujo de integración](../.github/workflows/ci.yml)
 
+## Verificación de la fase 7
+
+**31 de diciembre de 2026** · [Código ed08b0a](https://github.com/GianSandoval5/secureflow-architect/tree/ed08b0a1e3321c715ecc97d36464c7fe2117b768) · [Ejecución completa](https://github.com/GianSandoval5/secureflow-architect/actions/runs/53070824139) · [Guía de Azure](azure.md)
+
+Se probaron dos entornos distintos. Terraform utilizó AzureRM con datos simulados. La aplicación se ejecutó en contenedores en GitHub Actions con sus servicios de prueba. El trabajo `azure` se omitió porque se trató de un envío de código. No se solicitaron credenciales de Azure ni se creó infraestructura real.
+
+### Infraestructura y publicación
+
+| Prueba | Resultado |
+| --- | --- |
+| [Terraform 1.12.2 y AzureRM 4.50.0](https://github.com/GianSandoval5/secureflow-architect/actions/runs/53070824139/job/164337811711) | Formato, inicialización sin backend y validación aprobados. Pasaron los cinco [planes simulados](../infra/azure/tests/azure.tftest.hcl) |
+| [Política del plan](../scripts/azure/test_guard.py) | Siete pruebas. Se rechazaron cambios de plataforma durante la publicación, reemplazos, imágenes distintas, conexiones inseguras y planes incompletos |
+| [Flujo de publicación](../scripts/azure/test_deploy.py) | Cuatro pruebas con sustitutos de Terraform, Docker y Azure CLI. Se comprobó la preparación sin publicar, el despliegue simulado, el rechazo de otra imagen y el bloqueo de ejecuciones sin autorización |
+
+Los planes de Terraform comprueban la plataforma privada sin aplicación, la revisión con digest y las referencias a secretos. También exigen rechazar una etiqueta mutable, una publicación sin servicios y un host con credenciales. Se usaron identificadores ficticios con el formato que exige AzureRM para validar los ámbitos de permisos.
+
+### Aplicación y controles existentes
+
+| Trabajo | Evidencia |
+| --- | --- |
+| [API](https://github.com/GianSandoval5/secureflow-architect/actions/runs/53070824139/job/164337811702) | 79 pruebas Java aprobadas. La respuesta de `/auth/config` se limita al origen de Keycloak y coincide con la política del navegador. Se rechazaron siete orígenes mal formados o inseguros |
+| [JaCoCo y SpotBugs](https://github.com/GianSandoval5/secureflow-architect/actions/runs/53070824139/artifacts/18374360294) | 414 de 440 líneas (94,09 %) y 140 de 171 ramas (81,87 %). Análisis estático sin hallazgos en el umbral configurado |
+| [Web](https://github.com/GianSandoval5/secureflow-architect/actions/runs/53070824139/job/164337811761) | Compilación Angular y npm audit aprobados |
+| [Seguridad](https://github.com/GianSandoval5/secureflow-architect/actions/runs/53070824139/job/164337713905) | 18 commits sin secretos detectados, 27 verificaciones del Dockerfile y 5 pruebas de política aprobadas |
+| [Imagen de la aplicación](https://github.com/GianSandoval5/secureflow-architect/actions/runs/53070824139/artifacts/18373623163) | Trivy identificó 73 paquetes del sistema y 125 de Java sin detectar vulnerabilidades. El inventario CycloneDX contiene 199 componentes |
+| [Integración](https://github.com/GianSandoval5/secureflow-architect/actions/runs/53070824139/job/164337811734) · [Capturas](https://github.com/GianSandoval5/secureflow-architect/actions/runs/53070824139/artifacts/18372329550) | Chromium comprobó acceso, TOTP, cierre remoto, revocación y auditoría. Se comprobó la recuperación de Vault, Kafka y Redis, la continuidad de la traza y el panel de Grafana |
+
+En una comprobación local adicional con valores ficticios, Spring Boot cargó el [perfil de Azure](../src/main/resources/application-azure.properties) y resolvió SASL_SSL y JAAS para el productor y el consumidor de Kafka, TLS con verificación del host para Redis, y los orígenes del emisor y de las claves públicas de Keycloak. La prueba comprobó la lectura de configuración sin conectarse a esos servidores.
+
+**Validación pendiente en una suscripción.** Verificar la federación OIDC, permisos reales, extracción de la imagen, montaje de los secretos, DNS privado, conexiones TLS y disponibilidad de la revisión. Estos resultados no certifican una operación en producción.
+
 ## Verificación de la fase 6
 
 **31 de diciembre de 2026** · [Código e087892](https://github.com/GianSandoval5/secureflow-architect/tree/e08789297f5eda89b37e508db738c1a09e660abb) · [GitHub Actions](https://github.com/GianSandoval5/secureflow-architect/actions/runs/53069022204) · [Criterios de rechazo](devsecops.md)

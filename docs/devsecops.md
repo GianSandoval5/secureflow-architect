@@ -4,13 +4,14 @@
 
 ## Qué detiene una compilación
 
-El flujo comprueba primero el historial y la definición de la imagen. Para los cambios de código se ejecutan después tres trabajos en paralelo. La imagen local del trabajo de integración se analiza antes de levantar los servicios. Ningún paso publica imágenes ni despliega infraestructura.
+El flujo comprueba primero el historial y la definición de la imagen. Para los cambios de código se ejecutan después cuatro trabajos en paralelo. La imagen local del trabajo de integración se analiza antes de levantar los servicios. Los envíos a GitHub y las solicitudes de cambio solo validan. La [publicación en Azure](azure.md) requiere una solicitud manual explícita desde `main` y que el entorno esté habilitado.
 
 ```mermaid
 flowchart TD
     S["Historial, Dockerfile y pruebas de control"] --> C{"¿Requiere compilación?"}
     C -->|"Solo documentación en main"| D["Fin de la revisión"]
     C -->|"Sí"| A["Java, JaCoCo y SpotBugs"]
+    C -->|"Sí"| F["Terraform y simulación de despliegue"]
     C -->|"Sí"| W["Angular y npm audit"]
     C -->|"Sí"| B["Construir la imagen de la aplicación"]
     B --> T["Trivy y CycloneDX"]
@@ -27,6 +28,7 @@ flowchart TD
 | Trivy sobre la imagen de `app` | Cualquier hallazgo alto o crítico, incluso sin corrección publicada. Se registran las demás severidades |
 | Inventario | Imagen distinta, ausencia de paquetes del sistema, del servicio, de Spring Boot o del cliente Kafka. También se valida la presencia de estos componentes en CycloneDX |
 | Ejecución | Usuario inesperado, contenedor privilegiado, capacidades adicionales, raíz escribible, elevación de privilegios permitida, identidad AppRole escribible o variables administrativas prohibidas |
+| Infraestructura | Formato, validación del proveedor, planes simulados o pruebas de política y despliegue fallidos |
 | Integración | Error del recorrido de navegador, reglas de Prometheus, rotación, recuperación o estado de salud del contenedor |
 
 El [instalador](../scripts/security/install.sh) verifica el SHA-256 de cada archivo antes de extraerlo. El flujo fija las acciones por revisión y las tres bases del [Dockerfile](../Dockerfile) por digest. Para actualizar una versión hay que revisar tanto el origen como el identificador de la nueva publicación.

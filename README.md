@@ -6,6 +6,18 @@
 
 [Arquitectura y reglas](docs/arquitectura.md) · [Pruebas y cobertura](docs/pruebas.md) · [Sesiones](docs/img/sesiones.png) · [Auditoría](docs/img/auditoria.png) · [Vista móvil](docs/img/eventos-movil.png)
 
+## Fase 7 · Azure y Terraform
+
+El flujo de publicación reutiliza en Azure Container Apps la imagen probada en Docker Compose. Angular obtiene el origen de Keycloak desde la API. La política del navegador y la validación del emisor usan ese mismo origen.
+
+La primera operación prepara el entorno privado, DNS, Azure Container Registry, Key Vault y la identidad administrada. La segunda publica la imagen que pasó las pruebas y fija su digest. GitHub Actions usa OIDC y rechaza cambios destructivos en el plan.
+
+**Validación sin recursos en Azure.** El despliegue queda desactivado por defecto. La base de datos, Keycloak, Vault, Kafka y Redis deben estar disponibles antes de publicar la aplicación.
+
+**[GitHub Actions](https://github.com/GianSandoval5/secureflow-architect/actions/runs/53070824139)** · 79 pruebas Java aprobadas · 94,09 % de cobertura de líneas Java · 5 escenarios de Terraform y 11 pruebas de publicación aprobados
+
+[Guía y arquitectura de Azure](docs/azure.md) · [Pruebas de la fase 7](docs/pruebas.md#verificación-de-la-fase-7) · [Terraform](infra/azure)
+
 ## Fase 6 · DevSecOps
 
 Trivy revisó **73 paquetes de Alpine y 125 de Java** en la imagen final. La [primera ejecución](https://github.com/GianSandoval5/secureflow-architect/actions/runs/53068775319) había detenido la integración por 21 hallazgos de severidad alta en Alpine. Actualizamos los paquetes afectados y repetimos el análisis con el mismo umbral de rechazo.
@@ -172,6 +184,7 @@ Para observar las alertas sin interrumpir tu instalación, consulta la [prueba d
 | Caché | Redis 7.4, claves por sede y versión, consulta alternativa en PostgreSQL |
 | Observabilidad | Micrometer, Prometheus 3.13.7, OpenTelemetry, Jaeger 2.23.0 y Grafana 12.4.18 |
 | Seguridad de la compilación | Gitleaks, SpotBugs, Find Security Bugs, npm audit, Trivy y CycloneDX |
+| Infraestructura | Terraform, Azure Container Apps, ACR, Azure Key Vault, identidad administrada y DNS privado |
 | Calidad | JUnit, MockMvc, JaCoCo, Playwright, Docker Compose y GitHub Actions |
 
 ### Detener y volver a iniciar
@@ -189,7 +202,7 @@ Los volúmenes conservan las cuentas, el segundo factor, los permisos y el histo
 
 La demo permite probar autenticación, autorización temporal, auditoría y rotación de la cuenta de PostgreSQL de la API. Keycloak usa almacenamiento local. Vault se ejecuta en modo de desarrollo, en memoria y por HTTP, sin publicar el puerto 8200 al anfitrión. En cada arranque de Vault se genera una nueva identidad AppRole y se cambia la clave de la aplicación. El informe contiene datos sintéticos. No expongas esta instalación a Internet ni uses credenciales reales.
 
-La alerta es una regla temporal sobre lecturas del informe. No analiza contraseñas fallidas, ubicaciones ni fraude. El laboratorio utiliza un único broker y una instancia de Redis sin exponer puertos al equipo anfitrión. El despliegue en Azure queda para la siguiente fase.
+La alerta es una regla temporal sobre lecturas del informe. No analiza contraseñas fallidas, ubicaciones ni fraude. El laboratorio utiliza un único broker y una instancia de Redis sin exponer puertos al equipo anfitrión. Las instrucciones de Docker Compose son para uso local. Consulta los [requisitos de Azure](docs/azure.md) antes de habilitar una publicación.
 
 **Gian Sandoval** · Software Architect
 
