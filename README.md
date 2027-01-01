@@ -6,6 +6,16 @@
 
 [Arquitectura y reglas](docs/arquitectura.md) · [Pruebas y cobertura](docs/pruebas.md) · [Sesiones](docs/img/sesiones.png) · [Auditoría](docs/img/auditoria.png) · [Vista móvil](docs/img/eventos-movil.png)
 
+## Fase 6 · DevSecOps
+
+Trivy revisó **73 paquetes de Alpine y 125 de Java** en la imagen final. La [primera ejecución](https://github.com/GianSandoval5/secureflow-architect/actions/runs/53068775319) había detenido la integración por 21 hallazgos de severidad alta en Alpine. Actualizamos los paquetes afectados y repetimos el análisis con el mismo umbral de rechazo.
+
+El pipeline examina el historial de Git, prueba los detectores con muestras temporales y analiza el código Java. Antes de iniciar la demo, revisa la imagen y genera un inventario CycloneDX de sus componentes. Luego comprueba que el contenedor ejecuta la imagen analizada como usuario sin privilegios y con el sistema de archivos raíz en modo de solo lectura.
+
+**[GitHub Actions](https://github.com/GianSandoval5/secureflow-architect/actions/runs/53069022204)** · 71 pruebas Java aprobadas · 93,93 % de cobertura de líneas Java · 5 pruebas de política aprobadas · 0 vulnerabilidades detectadas en la imagen final por Trivy
+
+[Controles y límites](docs/devsecops.md) · [Resultados antes y después](docs/pruebas.md#verificación-de-la-fase-6)
+
 ## Fase 5 · Observabilidad de la API y de Kafka
 
 Cuando la API bloquea una lectura, responde con **403** y guarda el intento en PostgreSQL. Si Kafka está detenido, el panel de eventos lo muestra como pendiente. ¿Cómo distinguir una denegación correcta de un fallo de entrega? En Grafana puedes comparar las respuestas HTTP con los eventos pendientes y revisar la alerta. En Jaeger puedes seguir la misma lectura desde la API hasta el consumidor, incluidos los reintentos.
@@ -50,7 +60,7 @@ Cada usuario puede revisar sus sesiones activas y cerrar otra desde **Mis sesion
 
 Necesitas Git, Python 3 y Docker con Compose v2. Deja libres los puertos 8080, 8180 y 3000. La aplicación y las cuentas de ejemplo están pensadas para un laboratorio local con datos ficticios.
 
-### Actualizar desde las fases 2, 3 o 4
+### Actualizar desde las fases 2 a 5
 
 **Terminal nueva, en la raíz de tu clon**. Usa el nombre del proyecto de Compose que ya tiene tus datos. Si iniciaste el entorno con `-p secureflow-v2`, conserva ese parámetro en los dos comandos de Compose.
 
@@ -155,12 +165,13 @@ Para observar las alertas sin interrumpir tu instalación, consulta la [prueba d
 | --- | --- |
 | Interfaz | Angular 22, TypeScript y Keycloak JS. La aplicación compilada se sirve desde Spring Boot |
 | Identidad | Keycloak 26.8.4, OpenID Connect, código de autorización con PKCE y segundo factor TOTP para Bruno |
-| Autorización | Java 21 y Spring Security. Rol, sede, titular, estado y vigencia del permiso |
+| Autorización | Java 21, Spring Boot 4.2.1 y Spring Security. Rol, sede, titular, estado y vigencia del permiso |
 | Secretos | HashiCorp Vault 2.2.3, AppRole, motor de bases de datos y renovación de conexiones con HikariCP |
 | Datos | PostgreSQL 16, Spring JDBC y transacciones para las decisiones y sus eventos |
 | Eventos | Apache Kafka 3.9.1 en modo KRaft, Spring Kafka, reintentos e idempotencia en PostgreSQL |
 | Caché | Redis 7.4, claves por sede y versión, consulta alternativa en PostgreSQL |
 | Observabilidad | Micrometer, Prometheus 3.13.7, OpenTelemetry, Jaeger 2.23.0 y Grafana 12.4.18 |
+| Seguridad de la compilación | Gitleaks, SpotBugs, Find Security Bugs, npm audit, Trivy y CycloneDX |
 | Calidad | JUnit, MockMvc, JaCoCo, Playwright, Docker Compose y GitHub Actions |
 
 ### Detener y volver a iniciar
@@ -178,7 +189,7 @@ Los volúmenes conservan las cuentas, el segundo factor, los permisos y el histo
 
 La demo permite probar autenticación, autorización temporal, auditoría y rotación de la cuenta de PostgreSQL de la API. Keycloak usa almacenamiento local. Vault se ejecuta en modo de desarrollo, en memoria y por HTTP, sin publicar el puerto 8200 al anfitrión. En cada arranque de Vault se genera una nueva identidad AppRole y se cambia la clave de la aplicación. El informe contiene datos sintéticos. No expongas esta instalación a Internet ni uses credenciales reales.
 
-La alerta es una regla temporal sobre lecturas del informe. No analiza contraseñas fallidas, ubicaciones ni fraude. El laboratorio utiliza un único broker y una instancia de Redis sin exponer puertos al equipo anfitrión. Quedan para fases posteriores DevSecOps y el despliegue en Azure.
+La alerta es una regla temporal sobre lecturas del informe. No analiza contraseñas fallidas, ubicaciones ni fraude. El laboratorio utiliza un único broker y una instancia de Redis sin exponer puertos al equipo anfitrión. El despliegue en Azure queda para la siguiente fase.
 
 **Gian Sandoval** · Software Architect
 

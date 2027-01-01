@@ -2,6 +2,44 @@
 
 [Inicio](../README.md) · [Arquitectura](arquitectura.md) · [Flujo de integración](../.github/workflows/ci.yml)
 
+## Verificación de la fase 6
+
+**31 de diciembre de 2026** · [Código e087892](https://github.com/GianSandoval5/secureflow-architect/tree/e08789297f5eda89b37e508db738c1a09e660abb) · [GitHub Actions](https://github.com/GianSandoval5/secureflow-architect/actions/runs/53069022204) · [Criterios de rechazo](devsecops.md)
+
+### Resultado del análisis de dependencias
+
+Se compararon los JAR de la [fase 5](https://github.com/GianSandoval5/secureflow-architect/tree/bc8b0b3fd1a76a65eadd3f08b06067261ec5b69a) y de esta fase con Trivy 0.77.0 y la misma base de vulnerabilidades, actualizada el 31 de diciembre de 2026 a las 07:08 UTC. Los dos análisis locales se hicieron con `trivy rootfs` sobre un directorio que contenía el JAR de Spring Boot. Se comprobó que ambos informes identificaran el proyecto y sus dependencias.
+
+| Alcance | Paquetes identificados | Críticos | Altos | Medios | Bajos |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Dependencias del JAR anterior | 109 | 14 | 14 | 22 | 1 |
+| Dependencias del JAR actualizado | 125 | 0 | 0 | 0 | 0 |
+| Primera imagen de CI, sistema y Java | 73 + 125 | 0 | 21 | 22 | 13 |
+| Imagen final de CI, sistema y Java | 73 + 125 | 0 | 0 | 0 | 0 |
+
+Cada hallazgo corresponde a la combinación de paquete y aviso que informa Trivy. Los 28 hallazgos altos y críticos del JAR anterior corresponden a 27 identificadores distintos. Un mismo aviso puede afectar a varios paquetes. La tabla refleja las versiones y las bases de cada ejecución.
+
+El cambio a Spring Boot 4.2.1 mantuvo Java 21 e incorporó Spring Framework 7, Jackson 3, Tomcat 11 y el cliente Kafka 4.4.0. Se fijaron `lz4-java` en 1.11.4 y `snappy-java` en 1.1.10.9. El broker del laboratorio sigue en 3.9.1.
+
+La [primera ejecución](https://github.com/GianSandoval5/secureflow-architect/actions/runs/53068775319/job/164331194653) rechazó la imagen antes de arrancar los servicios. Los 21 hallazgos altos afectaban a paquetes de Alpine, entre ellos BusyBox, OpenSSL y las bibliotecas de SQLite. El [informe inicial](https://github.com/GianSandoval5/secureflow-architect/actions/runs/53068775319/artifacts/18371794404) conserva el desglose. Se incorporó `apk upgrade --no-cache` al Dockerfile para instalar las actualizaciones de la rama de Alpine de la base fijada. La imagen final incluye BusyBox 1.37.0-r35, OpenSSL 3.5.10-r0 y sqlite-libs 3.54.1-r2. Se mantuvo el criterio de rechazo.
+
+### Evidencias de la ejecución completa
+
+| Control | Resultado | Evidencia |
+| --- | --- | --- |
+| Historial y configuración | 13 commits sin secretos detectados. Los controles rechazaron las dos muestras temporales. Pasaron 27 comprobaciones del Dockerfile y 5 pruebas de política | [Seguridad](https://github.com/GianSandoval5/secureflow-architect/actions/runs/53069022204/job/164331891966) |
+| API y análisis estático | 71 pruebas Java sin fallos ni omisiones. SpotBugs con Find Security Bugs habilitado terminó sin errores ni hallazgos en el umbral configurado | [Java](https://github.com/GianSandoval5/secureflow-architect/actions/runs/53069022204/job/164331966266) |
+| JaCoCo local y en CI | 402 de 428 líneas (93,93 %) y 129 de 157 ramas (82,17 %). El mínimo de líneas se mantiene en 85 % | [JUnit, JaCoCo y SpotBugs](https://github.com/GianSandoval5/secureflow-architect/actions/runs/53069022204/artifacts/18371883675) |
+| Frontend | Compilación de Angular aprobada y cero vulnerabilidades reportadas por npm audit en esta ejecución | [Web](https://github.com/GianSandoval5/secureflow-architect/actions/runs/53069022204/job/164331966317) |
+| Imagen de la aplicación | 199 componentes en CycloneDX 1.7, correspondientes a 198 paquetes y el sistema operativo. Se comprobó que el ID analizado coincidiera con el que arrancó | [Trivy, CycloneDX y resumen](https://github.com/GianSandoval5/secureflow-architect/actions/runs/53069022204/artifacts/18372922386) |
+| Contenedor e integración | Usuario sin privilegios, raíz de solo lectura y estado saludable. Chromium comprobó sesiones, TOTP, Vault, Kafka, Redis, alertas y trazas | [Integración](https://github.com/GianSandoval5/secureflow-architect/actions/runs/53069022204/job/164331966247) · [Capturas](https://github.com/GianSandoval5/secureflow-architect/actions/runs/53069022204/artifacts/18372324737) |
+
+### Regresiones que se comprobaron al actualizar
+
+- La API rechaza con 403 un token al que le falte cualquiera de los cinco campos de identidad comprobados. Se validó cada campo por separado.
+- La respuesta de Keycloak puede omitir `current` en las demás sesiones. La API determina la sesión actual comparando el identificador de sesión del JWT con la lista activa. Dos inicios de sesión del mismo usuario y el cierre remoto pasaron en navegador.
+- Sin colector OTLP, la API sigue generando el contexto de traza local. Con Jaeger en marcha se comprobó que la lectura bloqueada y el reintento de Kafka mantienen la misma traza.
+
 ## Verificación de la fase 5
 
 **31 de diciembre de 2026** · [Código b5ffe7b](https://github.com/GianSandoval5/secureflow-architect/tree/b5ffe7bc5fddc6c4511627612dce6e5102e048ef) · [GitHub Actions](https://github.com/GianSandoval5/secureflow-architect/actions/runs/53038084770)
@@ -168,7 +206,7 @@ En la sesión conservada se intentó leer otra vez el informe sin permiso. El pa
 
 ## Cómo repetir las pruebas
 
-Para repetir todo en un entorno aislado, abre [SecureFlow CI](https://github.com/GianSandoval5/secureflow-architect/actions/workflows/ci.yml) y usa **Run workflow** sobre `main`. Las ejecuciones que cambian solo Markdown o capturas se omiten en los envíos a esa rama. GitHub conserva los reportes y capturas por tiempo limitado.
+Para repetir todo en un entorno aislado, abre [SecureFlow CI](https://github.com/GianSandoval5/secureflow-architect/actions/workflows/ci.yml) y usa **Run workflow** sobre `main`. Los envíos a `main` que solo cambian Markdown o capturas PNG en `docs/img/` ejecutan los controles de historial y configuración. La ejecución manual y las solicitudes de cambio incluyen todos los trabajos. GitHub conserva los reportes y capturas por tiempo limitado.
 
 **Terminal nueva, raíz del proyecto**. Con Maven 3.9, Java 21 y Node 24 puedes validar por separado la API y la web.
 
@@ -177,7 +215,7 @@ mvn clean verify
 (cd frontend && npm ci && npm run build && npm audit --audit-level=high)
 ```
 
-El resumen de cobertura se encuentra en `target/site/jacoco/index.html`. Los XML de JUnit quedan en `target/surefire-reports`.
+El resumen de cobertura se encuentra en `target/site/jacoco/index.html`. Los XML de JUnit quedan en `target/surefire-reports` y el análisis de bytecode en `target/spotbugsXml.xml`. Para ejecutar los controles de historial, imagen y permisos, consulta [DevSecOps](devsecops.md).
 
 **Prueba de navegador en una instancia desechable**. El guion registra un autenticador temporal para Bruno y crea datos persistentes. Nunca lo apuntes a la demo que utilizas habitualmente. Detén primero esa demo con `docker compose down` o con `docker compose -p secureflow-v2 down` si seguiste la actualización en paralelo y verifica que los puertos 8080, 8180 y 3000 estén libres. En una terminal nueva, desde la raíz, ejecuta lo siguiente en macOS o Linux.
 
