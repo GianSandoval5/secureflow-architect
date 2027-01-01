@@ -18,7 +18,7 @@ import org.springframework.web.server.ResponseStatusException;
 @Component
 class KeycloakSessions {
     @JsonIgnoreProperties(ignoreUnknown = true)
-    record Entry(String id, long started, long lastAccess, String browser, boolean current) {}
+    record Entry(String id, long started, long lastAccess, String browser) {}
 
     private final RestClient account;
 

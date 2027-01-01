@@ -58,8 +58,17 @@ class KeycloakSessionsTests {
               "ipAddress":"127.0.0.1","current":true,"clients":[]}]
             """, 0);
         assertThat(client.active(TOKEN)).containsExactly(
-            new KeycloakSessions.Entry("session-local-01", 100, 110, "Example", true));
+            new KeycloakSessions.Entry("session-local-01", 100, 110, "Example"));
         assertThat(request.get()).isEqualTo("GET " + PATH + " Bearer test-only");
+    }
+
+    @Test void mapsSecondSessionWithoutCurrentFlag() {
+        reply(200, """
+            [{"id":"first","started":100,"lastAccess":110,"current":true},
+             {"id":"other","started":200,"lastAccess":210}]
+            """, 0);
+        assertThat(client.active(TOKEN)).extracting(KeycloakSessions.Entry::id)
+            .containsExactly("first", "other");
     }
 
     @Test void closesOnlyRequestedSession() {

@@ -13,6 +13,8 @@ import io.opentelemetry.exporter.otlp.http.trace.OtlpHttpSpanExporter;
 import io.opentelemetry.sdk.resources.Resource;
 import io.opentelemetry.sdk.trace.SdkTracerProvider;
 import io.opentelemetry.sdk.trace.export.BatchSpanProcessor;
+import io.opentelemetry.sdk.trace.export.SimpleSpanProcessor;
+import io.opentelemetry.sdk.trace.export.SpanExporter;
 import jakarta.annotation.PreDestroy;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
@@ -45,6 +47,9 @@ class AuditTracing extends OncePerRequestFilter {
                 .setTimeout(Duration.ofSeconds(2)).build();
             builder.addSpanProcessor(BatchSpanProcessor.builder(exporter)
                 .setScheduleDelay(Duration.ofSeconds(1)).setMaxQueueSize(1024).build());
+        } else {
+            // Keep local W3C propagation active even when there is no remote collector.
+            builder.addSpanProcessor(SimpleSpanProcessor.create(SpanExporter.composite()));
         }
         provider = builder.build();
         tracer = provider.get("pe.secureflow.audit");

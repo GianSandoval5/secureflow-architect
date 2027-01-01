@@ -116,6 +116,11 @@ services:
       - ./infra/monitoring/dashboards:/opt/secureflow:ro
   app:
     build: .
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,noexec,size=128m,mode=1777
     volumes:
       - identity-db:/identity:ro
     depends_on:

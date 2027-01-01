@@ -1,7 +1,7 @@
 package pe.secureflow;
 
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.ObjectMapper;
 import java.time.Duration;
 import java.util.List;
 import org.springframework.dao.DataAccessException;
@@ -54,7 +54,7 @@ class EventDashboard {
             }
         } catch (DataAccessException offline) {
             available = false;
-        } catch (JsonProcessingException corrupt) {
+        } catch (JacksonException corrupt) {
             // Rebuild from the durable projection below.
         }
         List<Counter> rows = db.sql("SELECT action,hits FROM audit_totals WHERE site=? ORDER BY hits DESC,action")
@@ -62,7 +62,7 @@ class EventDashboard {
         if (available) {
             try {
                 redis.opsForValue().set(key, json.writeValueAsString(rows), Duration.ofSeconds(60));
-            } catch (DataAccessException | JsonProcessingException ignored) {
+            } catch (DataAccessException | JacksonException ignored) {
                 available = false;
             }
         }

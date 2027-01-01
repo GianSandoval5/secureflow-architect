@@ -10,12 +10,13 @@ record Actor(String id, String name, String role, String site) {
     static Actor from(Jwt jwt) {
         List<String> roles = jwt.getClaimAsStringList("roles");
         String username = jwt.getClaimAsString("preferred_username");
-        if (roles == null || jwt.getSubject() == null || jwt.getSubject().isBlank()
+        String subject = jwt.getSubject();
+        if (roles == null || subject == null || subject.isBlank()
                 || username == null || username.isBlank() || jwt.getExpiresAt() == null
                 || !"secureflow-web".equals(jwt.getClaimAsString("azp"))) {
             throw forbidden();
         }
-        return new Actor(jwt.getSubject(), username,
+        return new Actor(subject, username,
             oneOf(roles, Set.of("analyst", "reviewer", "auditor")),
             oneOf(roles, Set.of("piura", "lima")));
     }

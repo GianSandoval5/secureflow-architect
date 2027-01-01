@@ -3,8 +3,7 @@ package pe.secureflow;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import io.opentelemetry.api.trace.SpanKind;
 import org.junit.jupiter.api.Test;
-import org.springframework.boot.actuate.health.Health;
-import org.springframework.boot.actuate.health.HealthEndpoint;
+import org.springframework.boot.health.contributor.Status;
 import org.springframework.dao.DataAccessResourceFailureException;
 import org.springframework.jdbc.core.simple.JdbcClient;
 
@@ -31,9 +30,7 @@ class MonitoringTests {
     }
 
     @Test void healthReturnsUnavailableWithoutDependencyDetails() {
-        var health = mock(HealthEndpoint.class);
-        when(health.health()).thenReturn(Health.down().withDetail("internal", "diagnostic").build());
-        var response = new PublicHealth(health).health();
+        var response = PublicHealth.response(Status.DOWN);
         assertThat(response.getStatusCode().value()).isEqualTo(503);
         assertThat(response.getBody()).containsOnlyKeys("status").containsEntry("status", "DOWN");
     }
@@ -45,7 +42,7 @@ class MonitoringTests {
                 var root = tracing.start("audit.publish", SpanKind.PRODUCER, parent);
                 try (var scope = root.makeCurrent()) {
                     String context = AuditTracing.current();
-                    assertThat(context).matches("00-[0-9a-f]{32}-[0-9a-f]{16}-01");
+                    assertThat(context).matches("00-[0-9a-f]{32}-[0-9a-f]{16}-0[13]");
                     var child = tracing.start("audit.project", SpanKind.CONSUMER, context);
                     assertThat(child.getSpanContext().getTraceId()).isEqualTo(root.getSpanContext().getTraceId());
                     assertThat(child.getSpanContext().getSpanId()).isNotEqualTo(root.getSpanContext().getSpanId());

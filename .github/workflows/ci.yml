@@ -2,7 +2,6 @@ name: SecureFlow CI
 on:
   push:
     branches: [main]
-    paths-ignore: ['**.md', 'docs/img/**']
   pull_request:
   workflow_dispatch:
 permissions:
@@ -10,33 +9,76 @@ permissions:
 concurrency:
   group: secureflow-${{ github.ref }}
   cancel-in-progress: true
+env:
+  TRIVY_DISABLE_TELEMETRY: "true"
+  TRIVY_SKIP_VERSION_CHECK: "true"
 jobs:
+  security:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    outputs:
+      code: ${{ steps.scope.outputs.code }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Install verified scanners
+        run: |
+          bash scripts/security/install.sh "$RUNNER_TEMP/scanners"
+          echo "$RUNNER_TEMP/scanners" >> "$GITHUB_PATH"
+      - name: Check redacted history, Dockerfile and policy controls
+        run: |
+          bash scripts/security/source.sh
+          python3 scripts/security/test_policy.py -v
+      - id: scope
+        name: Skip rebuilds only for documentation pushes
+        env:
+          BASE: ${{ github.event.before }}
+        run: |
+          code=true
+          if [[ "$GITHUB_EVENT_NAME" == push && "$BASE" =~ ^[0-9a-f]{40}$ ]] &&
+             git cat-file -e "$BASE^{commit}" 2>/dev/null &&
+             git diff --quiet "$BASE" HEAD -- . ':(exclude,glob)**/*.md' ':(exclude,glob)docs/img/*.png'; then
+            code=false
+          fi
+          echo "code=$code" >> "$GITHUB_OUTPUT"
   api:
+    needs: security
+    if: needs.security.outputs.code == 'true'
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v6
-      - uses: actions/setup-java@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
           java-version: '21'
           cache: maven
-      - run: mvn --batch-mode --no-transfer-progress verify
-      - uses: actions/upload-artifact@v4
+      - name: Test API and check coverage, SpotBugs and Find Security Bugs
+        run: mvn --batch-mode --no-transfer-progress verify
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: junit-jacoco
           path: |
             target/surefire-reports/TEST-*.xml
             target/site/jacoco
+            target/spotbugsXml.xml
           if-no-files-found: error
   web:
+    needs: security
+    if: needs.security.outputs.code == 'true'
     runs-on: ubuntu-24.04
     defaults:
       run:
         working-directory: frontend
     steps:
-      - uses: actions/checkout@v6
-      - uses: actions/setup-node@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '24'
           cache: npm
@@ -45,20 +87,48 @@ jobs:
       - run: npm run build
       - run: npm audit --audit-level=high
   integration:
+    needs: security
+    if: needs.security.outputs.code == 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 18
+    timeout-minutes: 30
     env:
       COMPOSE_PROJECT_NAME: secureflow-ci
     steps:
-      - uses: actions/checkout@v6
-      - uses: actions/setup-python@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.12'
-      - name: Build and start isolated services
+      - name: Build one application image
+        id: build
         run: |
           python scripts/setup.py
           docker compose config --quiet
-          docker compose up --build -d
+          docker compose build app
+          image=$(docker image inspect "$COMPOSE_PROJECT_NAME-app" --format '{{.Id}}')
+          echo "image=$image" >> "$GITHUB_OUTPUT"
+      - name: Check OS and Java dependencies and generate CycloneDX
+        env:
+          IMAGE: ${{ steps.build.outputs.image }}
+          TRIVY_CACHE_DIR: ${{ runner.temp }}/trivy-cache
+        run: |
+          bash scripts/security/install.sh "$RUNNER_TEMP/scanners" trivy
+          export PATH="$RUNNER_TEMP/scanners:$PATH"
+          bash scripts/security/image.sh "$IMAGE"
+          trivy clean --all
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always() && steps.build.outcome == 'success'
+        with:
+          name: image-security
+          path: target/security/*.json
+          if-no-files-found: error
+      - name: Check running container and image identity
+        env:
+          IMAGE: ${{ steps.build.outputs.image }}
+        run: |
+          docker compose up -d --no-build
+          docker inspect "$(docker compose ps -q app)" | python scripts/security/policy.py runtime "$IMAGE"
       - name: Check Prometheus rules and recovery windows
         run: |
           docker compose exec -T prometheus promtool check config /etc/prometheus/prometheus.yml
@@ -78,7 +148,8 @@ jobs:
           curl -fsS --retry 30 --retry-all-errors --retry-delay 2 http://127.0.0.1:3000/api/health >/dev/null
           test "$(curl -s -o /dev/null -w '%{http_code}' http://localhost:8080/actuator/prometheus)" = 401
           SF_DISPOSABLE=1 SF_FAULTS=1 python scripts/browser.py
-      - uses: actions/upload-artifact@v4
+          test "$(docker inspect --format '{{.State.Health.Status}}' "$(docker compose ps -q app)")" = healthy
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: chromium-evidence
           path: test-results/*.png

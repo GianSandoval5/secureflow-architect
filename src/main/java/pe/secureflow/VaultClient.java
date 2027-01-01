@@ -1,7 +1,7 @@
 package pe.secureflow;
 
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
 import java.io.IOException;
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -40,12 +40,12 @@ class VaultClient {
             var auth = send(HttpRequest.newBuilder(address.resolve("/v1/auth/approle/login"))
                 .header("Content-Type", "application/json")
                 .POST(HttpRequest.BodyPublishers.ofByteArray(Files.readAllBytes(login))));
-            String token = auth.at("/auth/client_token").textValue();
+            String token = auth.at("/auth/client_token").stringValue();
             if (token == null || token.isBlank()) throw new IOException();
             var data = send(HttpRequest.newBuilder(address.resolve("/v1/database/static-creds/secureflow"))
                 .header("X-Vault-Token", token).GET()).path("data");
-            String value = data.path("password").textValue();
-            if (!VaultPool.USER.equals(data.path("username").textValue())
+            String value = data.path("password").stringValue();
+            if (!VaultPool.USER.equals(data.path("username").stringValue())
                 || value == null || value.isBlank()) throw new IOException();
             return value;
         } catch (InterruptedException stop) {

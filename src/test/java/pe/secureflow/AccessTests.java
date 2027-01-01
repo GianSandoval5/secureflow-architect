@@ -1,6 +1,6 @@
 package pe.secureflow;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.ObjectMapper;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.List;
@@ -24,7 +24,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.oauth2.jwt.Jwt;
@@ -68,9 +68,9 @@ class AccessTests {
     private static final String SESSIONS = "/api/security/sessions";
     private static final String SUMMARY = "/api/security/summary";
     private static final KeycloakSessions.Entry SELF =
-        new KeycloakSessions.Entry(CURRENT, 100, 110, "Chrome", true);
+        new KeycloakSessions.Entry(CURRENT, 100, 110, "Chrome");
     private static final KeycloakSessions.Entry SECOND =
-        new KeycloakSessions.Entry(OTHER, 200, 210, "Safari", false);
+        new KeycloakSessions.Entry(OTHER, 200, 210, "Safari");
 
     private static final Instant NOW = Instant.parse("2026-05-09T13:00:00Z");
     private static final String REQUEST = "/api/requests";
@@ -136,6 +136,16 @@ class AccessTests {
                 user("ana","sf-piura","sf-reviewer","sf-analyst"))) {
             mvc.perform(get("/api/me").with(principal)).andExpect(status().isForbidden());
         }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"sub", "preferred_username", "roles", "exp", "azp"})
+    void missingIdentityClaimIsForbidden(String key) {
+        Jwt token = claims(Jwt.withTokenValue("fixture").header("alg", "none"),
+            "ana", "sf-analyst", "sf-piura").claims(map -> map.remove(key)).build();
+        assertThatThrownBy(() -> Actor.from(token))
+            .isInstanceOfSatisfying(org.springframework.web.server.ResponseStatusException.class,
+                failure -> assertThat(failure.getStatusCode().value()).isEqualTo(403));
     }
 
     @Test void wrongClientRejected() throws Exception {
