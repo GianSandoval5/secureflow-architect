@@ -2,11 +2,20 @@ mock_provider "azurerm" {
   mock_data "azurerm_client_config" {
     defaults = { tenant_id = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa" }
   }
+  mock_resource "azurerm_user_assigned_identity" {
+    override_during = plan
+    defaults = {
+      id           = "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-test/providers/Microsoft.ManagedIdentity/userAssignedIdentities/sf-staging-runtime"
+      principal_id = "22222222-2222-2222-2222-222222222222"
+    }
+  }
   mock_resource "azurerm_container_registry" {
-    defaults = { login_server = "sfstagingacr.azurecr.io" }
+    override_during = plan
+    defaults        = { login_server = "sfstagingacr.azurecr.io" }
   }
   mock_resource "azurerm_key_vault" {
-    defaults = { vault_uri = "https://sf-staging-kv.vault.azure.net/" }
+    override_during = plan
+    defaults        = { vault_uri = "https://sf-staging-kv.vault.azure.net/" }
   }
   mock_resource "azurerm_container_app_environment" {
     defaults = {
@@ -53,7 +62,11 @@ run "release" {
     error_message = "Check identity, TLS and readiness."
   }
   assert {
-    condition     = length(azurerm_container_app.secureflow[0].secret) == 3 && azurerm_container_app.secureflow[0].template[0].container[0].volume_mounts[0].path == "/identity" && alltrue([for item in azurerm_container_app.secureflow[0].template[0].container[0].env : item.name != "KEYCLOAK_PUBLIC" || item.value == "https://login.example.org"])
+    condition     = azurerm_container_app.secureflow[0].template[0].container[0].image == "sfstagingacr.azurecr.io/secureflow@${var.digest}"
+    error_message = "Expected an immutable registry reference."
+  }
+  assert {
+    condition     = length(azurerm_container_app.secureflow[0].secret) == 3 && azurerm_container_app.secureflow[0].template[0].container[0].volume_mounts[0].path == "/identity" && one([for item in azurerm_container_app.secureflow[0].template[0].container[0].env : item.value if item.name == "KEYCLOAK_PUBLIC"]) == "https://login.example.org"
     error_message = "The release must use the secret volume and the HTTPS origin."
   }
 }
