@@ -21,19 +21,19 @@ public class SecureFlow {
     }
 
     @Bean
-    SecurityFilterChain filterChain(HttpSecurity http) throws Exception {
+    SecurityFilterChain filterChain(HttpSecurity http, IdentityConfig identity) throws Exception {
         // Only explicit bearer credentials authenticate the API. No session cookies.
         return http.sessionManagement(s -> s.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
             .csrf(c -> c.ignoringRequestMatchers("/api/**"))
             .authorizeHttpRequests(a -> a
                 .dispatcherTypeMatchers(jakarta.servlet.DispatcherType.ERROR).permitAll()
-                .requestMatchers("/", "/index.html", "/app.js", "/style.css", "/actuator/health").permitAll()
+                .requestMatchers("/", "/index.html", "/app.js", "/style.css", "/auth/config", "/actuator/health").permitAll()
                 .requestMatchers(request -> request.getLocalPort() == 9091
                     && "/actuator/prometheus".equals(request.getRequestURI())).permitAll()
                 .requestMatchers("/api/**").authenticated()
                 .anyRequest().denyAll())
             .headers(h -> h.contentSecurityPolicy(p -> p.policyDirectives(
-                "default-src 'self'; connect-src 'self' http://localhost:8180; base-uri 'none'; " +
+                "default-src 'self'; connect-src 'self' " + identity.origin() + "; base-uri 'none'; " +
                 "frame-ancestors 'none'; object-src 'none'; form-action 'self'")))
             .oauth2ResourceServer(o -> o.jwt(Customizer.withDefaults()))
             .build();

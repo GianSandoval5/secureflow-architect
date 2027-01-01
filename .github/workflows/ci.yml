@@ -4,11 +4,22 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+    inputs:
+      operation:
+        type: choice
+        required: true
+        description: Validate only, prepare platform or publish verified application
+        default: validate
+        options: [validate, platform, release]
+      confirmation:
+        type: string
+        required: false
+        description: Leave blank for validation. Azure operations require APPLY-SECUREFLOW.
 permissions:
   contents: read
 concurrency:
-  group: secureflow-${{ github.ref }}
-  cancel-in-progress: true
+  group: secureflow-${{ github.ref }}-${{ inputs.operation != '' && inputs.operation != 'validate' && 'azure' || 'ci' }}
+  cancel-in-progress: ${{ github.event_name != 'workflow_dispatch' || inputs.operation == 'validate' }}
 env:
   TRIVY_DISABLE_TELEMETRY: "true"
   TRIVY_SKIP_VERSION_CHECK: "true"
@@ -43,6 +54,30 @@ jobs:
             code=false
           fi
           echo "code=$code" >> "$GITHUB_OUTPUT"
+  terraform:
+    needs: security
+    if: needs.security.outputs.code == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_version: 1.12.2
+          terraform_wrapper: false
+      - name: Check deployment policy without cloud credentials
+        run: |
+          bash -n scripts/azure/deploy.sh
+          python3 scripts/azure/test_guard.py -v
+      - name: Validate Azure configuration with a mocked provider
+        working-directory: infra/azure
+        run: |
+          terraform fmt -check -recursive
+          terraform init -backend=false -input=false -lockfile=readonly
+          terraform validate
+          terraform test -no-color
   api:
     needs: security
     if: needs.security.outputs.code == 'true'
@@ -87,6 +122,8 @@ jobs:
       - run: npm run build
       - run: npm audit --audit-level=high
   integration:
+    outputs:
+      image: ${{ steps.build.outputs.image }}
     needs: security
     if: needs.security.outputs.code == 'true'
     runs-on: ubuntu-24.04
@@ -154,7 +191,65 @@ jobs:
           name: chromium-evidence
           path: test-results/*.png
           if-no-files-found: error
+      - name: Save only the tested release image
+        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.operation == 'release' && inputs.confirmation == 'APPLY-SECUREFLOW'
+        env:
+          IMAGE: ${{ steps.build.outputs.image }}
+        run: docker save -o "$RUNNER_TEMP/release.tar" "$IMAGE"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.operation == 'release' && inputs.confirmation == 'APPLY-SECUREFLOW'
+        with:
+          name: verified-image-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/release.tar
+          retention-days: 1
+          if-no-files-found: error
       - if: failure()
         run: docker compose ps -a
       - if: always()
         run: docker compose down -v
+  azure:
+    needs: [terraform, api, web, integration]
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && (inputs.operation == 'platform' || inputs.operation == 'release') && inputs.confirmation == 'APPLY-SECUREFLOW'
+    environment: azure
+    permissions:
+      contents: read
+      id-token: write
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - name: Require intentional environment activation
+        env:
+          ENABLED: ${{ vars.AZURE_ENABLED }}
+        run: test "$ENABLED" = true
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_version: 1.12.2
+          terraform_wrapper: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: inputs.operation == 'release'
+        with:
+          name: verified-image-${{ github.run_attempt }}
+          path: ${{ runner.temp }}
+      - uses: azure/login@dd104cccd42cbd608de2c6d3d0c5822097a29b4e # v3.1.1
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      - name: Apply approved platform or verified revision
+        env:
+          ARM_USE_OIDC: "true"
+          ARM_CLIENT_ID: ${{ vars.AZURE_CLIENT_ID }}
+          ARM_TENANT_ID: ${{ vars.AZURE_TENANT_ID }}
+          ARM_SUBSCRIPTION_ID: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+          AZURE_ENABLED: ${{ vars.AZURE_ENABLED }}
+          STATE_ACCOUNT: ${{ vars.STATE_ACCOUNT }}
+          STATE_CONTAINER: ${{ vars.STATE_CONTAINER }}
+          TF_VAR_platform: ${{ vars.AZURE_PLATFORM }}
+          SERVICES: ${{ vars.AZURE_SERVICES }}
+          IMAGE_ID: ${{ needs.integration.outputs.image }}
+          MODE: ${{ inputs.operation }}
+          CONFIRM: ${{ inputs.confirmation }}
+        run: bash scripts/azure/deploy.sh

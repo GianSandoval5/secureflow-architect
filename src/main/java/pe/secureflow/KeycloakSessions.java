@@ -22,7 +22,7 @@ class KeycloakSessions {
 
     private final RestClient account;
 
-    KeycloakSessions(@Value("${KEYCLOAK_INTERNAL:http://localhost:8180}") String server) {
+    KeycloakSessions(@Value("${KEYCLOAK_INTERNAL:${secureflow.identity.origin}}") String server) {
         var client = java.net.http.HttpClient.newBuilder()
             .connectTimeout(Duration.ofSeconds(2)).build();
         var factory = new JdkClientHttpRequestFactory(client);

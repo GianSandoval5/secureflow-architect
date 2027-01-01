@@ -40,12 +40,28 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
 @SpringBootTest(properties = {
-    "secureflow.vault.enabled=false", "spring.sql.init.mode=always",
+    "secureflow.identity.origin=https://sso.example.org", "secureflow.vault.enabled=false", "spring.sql.init.mode=always",
     "spring.datasource.url=jdbc:h2:mem:access;MODE=PostgreSQL;DB_CLOSE_DELAY=-1",
     "spring.datasource.username=sa","spring.datasource.password=", "secureflow.events.enabled=false"
 })
 @AutoConfigureMockMvc
 class AccessTests {
+    @Test
+    void browserGetsOnlyThePublicOrigin() throws Exception {
+        mvc.perform(get("/auth/config")).andExpect(status().isOk())
+            .andExpect(content().string("{\"keycloak\":\"https://sso.example.org\"}"))
+            .andExpect(header().string("Content-Security-Policy",
+                org.hamcrest.Matchers.containsString("connect-src 'self' https://sso.example.org;")));
+        assertThat(new IdentityConfig("http://localhost:8180").origin()).isEqualTo("http://localhost:8180");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"http://sso.example.org", "https://sso.example.org/path", "https://x@y",
+        "https://sso.example.org?x=1", "https://sso.example.org#x", "https://sso.example.org; *", "https://"})
+    void rejectInvalidOrigins(String origin) {
+        assertThatThrownBy(() -> new IdentityConfig(origin)).isInstanceOf(IllegalArgumentException.class);
+    }
+
     @Autowired MockMvc mvc;
     @Autowired JdbcTemplate db;
     @Autowired ObjectMapper json;

@@ -192,7 +192,7 @@
       <h1>Acceso temporal a conciliaciones</h1>
       <p>Solicita permisos, revisa solicitudes y consulta el historial de tu sede.</p>
       @if(error()){<p role="alert">{{error()}}</p>}
-      <button [disabled]="busy()" (click)="login()">Ingresar con Keycloak →</button>
+      <button [disabled]="busy() || !loginReady()" (click)="login()">Ingresar con Keycloak →</button>
     </div>
   </div>
 }

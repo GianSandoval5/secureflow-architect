@@ -64,11 +64,8 @@ class HttpFailure extends Error {
 
 @Component({ selector: "sf-app", standalone: true, templateUrl: "./app.html" })
 class Console implements OnInit, OnDestroy {
-  private auth = new Keycloak({
-    url: "http://localhost:8180",
-    realm: "secureflow",
-    clientId: "secureflow-web",
-  });
+  private auth!: Keycloak;
+  loginReady = signal(false);
   private timer?: number;
   private reportTimer?: number;
   private home = location.origin + "/";
@@ -105,11 +102,20 @@ class Console implements OnInit, OnDestroy {
   };
   async ngOnInit() {
     try {
+      const config = await fetch("/auth/config", { cache: "no-store" });
+      if (!config.ok) throw new Error("Identity configuration unavailable");
+      const { keycloak } = await config.json();
+      this.auth = new Keycloak({
+        url: keycloak,
+        realm: "secureflow",
+        clientId: "secureflow-web",
+      });
       const active = await this.auth.init({
         pkceMethod: "S256",
         checkLoginIframe: false,
         redirectUri: this.home,
       });
+      this.loginReady.set(true);
       if (active) {
         this.auth.onAuthRefreshError = () => this.reset();
         const me = await this.api<Profile>("/me");
