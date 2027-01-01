@@ -11,11 +11,17 @@ mock_provider "azurerm" {
   }
   mock_resource "azurerm_container_registry" {
     override_during = plan
-    defaults        = { login_server = "sfstagingacr.azurecr.io" }
+    defaults = {
+      id           = "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-test/providers/Microsoft.ContainerRegistry/registries/sfstagingacr"
+      login_server = "sfstagingacr.azurecr.io"
+    }
   }
   mock_resource "azurerm_key_vault" {
     override_during = plan
-    defaults        = { vault_uri = "https://sf-staging-kv.vault.azure.net/" }
+    defaults = {
+      id        = "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-test/providers/Microsoft.KeyVault/vaults/sf-staging-kv"
+      vault_uri = "https://sf-staging-kv.vault.azure.net/"
+    }
   }
   mock_resource "azurerm_container_app_environment" {
     defaults = {
