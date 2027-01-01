@@ -197,6 +197,25 @@ jobs:
           name: chromium-evidence
           path: test-results/*.png
           if-no-files-found: error
+      - name: Run bounded k6 tests with independent local sessions and a Redis outage
+        timeout-minutes: 6
+        env:
+          SF_DISPOSABLE: "1"
+        run: |
+          bash scripts/performance/install.sh "$RUNNER_TEMP/load-tools"
+          export PATH="$RUNNER_TEMP/load-tools:$PATH"
+          python scripts/performance/test_performance.py -v
+          python scripts/performance/run.py
+          cat test-results/performance/report.md >> "$GITHUB_STEP_SUMMARY"
+          test "$(docker inspect --format '{{.State.Health.Status}}' "$(docker compose ps -q app)")" = healthy
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always() && hashFiles('test-results/performance/*.json') != ''
+        with:
+          name: k6-performance
+          path: |
+            test-results/performance/*.json
+            test-results/performance/report.md
+          if-no-files-found: error
       - name: Save only the tested release image
         if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.operation == 'release' && inputs.confirmation == 'APPLY-SECUREFLOW'
         env:
