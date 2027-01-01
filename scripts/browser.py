@@ -87,7 +87,7 @@ with sync_playwright() as pw:
              if "/api/" in response.url and response.status == 401 else None)
     with ana.expect_response(lambda r: r.url.endswith("/api/reconciliation")) as refusal:
         click(ana, "Abrir informe ↗")
-    assert refusal.value.status == 403 and refusal.value.json() == {"reason": "MULTIPLE_SESSIONS"}
+    assert refusal.value.status == 403 and refusal.value.headers.get("x-policy-reason") == "MULTIPLE_SESSIONS"
     expect(ana.get_by_role("alert")).to_contain_text("varias sesiones")
     expect(ana.locator(".report")).not_to_contain_text("SF-2048")
     click(ana, "Políticas")
