@@ -46,7 +46,7 @@ run "release" {
       redis    = "cache.example.org"
       postgres = "db.example.org"
     }
-    digest = "sha256:${strrep("a", 64)}"
+    digest = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
   }
   assert {
     condition     = azurerm_container_app.secureflow[0].identity[0].type == "UserAssigned" && !azurerm_container_app.secureflow[0].ingress[0].allow_insecure_connections && azurerm_container_app.secureflow[0].ingress[0].target_port == 8080 && azurerm_container_app.secureflow[0].template[0].container[0].readiness_probe[0].path == "/actuator/health"
@@ -69,7 +69,7 @@ run "reject_tag" {
 run "reject_missing_hosts" {
   command = plan
   variables {
-    digest = "sha256:${strrep("0", 64)}"
+    digest = "sha256:0000000000000000000000000000000000000000000000000000000000000000"
   }
   expect_failures = [var.digest]
 }

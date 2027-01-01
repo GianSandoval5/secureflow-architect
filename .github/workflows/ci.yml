@@ -71,6 +71,12 @@ jobs:
         run: |
           bash -n scripts/azure/deploy.sh
           python3 scripts/azure/test_guard.py -v
+          python3 scripts/azure/test_deploy.py -v
+      - name: Reject invalid deployment requests
+        if: github.event_name == 'workflow_dispatch' && inputs.operation != 'validate'
+        env:
+          CONFIRM: ${{ inputs.confirmation }}
+        run: '[[ "$GITHUB_REF" == refs/heads/main && "$CONFIRM" == APPLY-SECUREFLOW ]]'
       - name: Validate Azure configuration with a mocked provider
         working-directory: infra/azure
         run: |
